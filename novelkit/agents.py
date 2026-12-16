@@ -7,7 +7,7 @@ import re
 from . import prompts as P
 from .db import DB, now
 from .knowledge import open_foreshadows
-from .llm import BaseLLM
+from .llm import BaseLLM, LLMError
 from .textutil import clean, truncate, word_count
 
 
@@ -128,20 +128,22 @@ def revise(llm: BaseLLM, ctx: dict, text: str, issues: list[dict], stream: bool 
 def critique(llm: BaseLLM, ctx_summary: str, text: str) -> list[dict]:
     try:
         data = llm.json(P.CRITIC_SYS, P.critic_user(ctx_summary, text), task="critique")
-    except Exception:
-        return []
+    except Exception as e:
+        # An unavailable reviewer is not a clean review. Never silently approve a draft.
+        raise LLMError(f"一致性审稿调用失败：{e}") from e
     issues = data.get("issues") if isinstance(data, dict) else data
     if not isinstance(issues, list):
-        return []
+        raise LLMError("一致性审稿结果无效：issues 必须为列表")
     out = []
     for i in issues:
-        if isinstance(i, dict) and i.get("message"):
-            sev = str(i.get("severity", "mid")).lower()
-            if sev not in ("high", "mid", "low"):
-                sev = "mid"
-            out.append({"severity": sev, "kind": str(i.get("kind", ""))[:20],
-                        "message": str(i["message"])[:400], "evidence": str(i.get("evidence", ""))[:300],
-                        "fix": str(i.get("fix", ""))[:300]})
+        if not isinstance(i, dict) or not isinstance(i.get("message"), str) or not i["message"].strip():
+            raise LLMError("一致性审稿结果无效：问题项缺少有效的 message")
+        sev = str(i.get("severity", "mid")).lower()
+        if sev not in ("high", "mid", "low"):
+            sev = "mid"
+        out.append({"severity": sev, "kind": str(i.get("kind", ""))[:20],
+                    "message": str(i["message"])[:400], "evidence": str(i.get("evidence", ""))[:300],
+                    "fix": str(i.get("fix", ""))[:300]})
     return out
 
 
