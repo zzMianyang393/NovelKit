@@ -19,3 +19,24 @@ creative_v2=false 恢复 V1；V2 始终进行双审，不以旧 critique 开关�
 本阶段仅实现章节级创作决策和质量循环，不包含独立人物认知库、知识案例 RAG、跨章验收、自动从候选检查点续写或经验反馈训练。外部模型代跑的 prompt/ingest/apply 路径仍为旧流程。
 
 测试：python -m unittest discover -s tests -v。V2 专项测试使用确定性模型替身，不能替代真实模型写作和人工盲测。
+
+## 第二批：作者审美、创作案例与修订经验
+
+新增本地 SQLite 表 craft_case（首次写入资料时创建，不修改旧表）。所有新案例、作者审美档案及修订经验初始状态均为 pending。
+
+```bash
+# 分析有权使用的参考小说片段，需要配置真实模型；每次100至12000字符
+python -m novelkit.craft_memory --project YOUR_SLUG analyze reference.txt
+# 也可导入人工总结的 JSON，不需要模型
+python -m novelkit.craft_memory --project YOUR_SLUG import examples/craft_cases.example.json
+python -m novelkit.craft_memory --project YOUR_SLUG list
+python -m novelkit.craft_memory --project YOUR_SLUG approve 1
+python -m novelkit.craft_memory --project YOUR_SLUG reject 2
+python -m novelkit.craft_memory --project YOUR_SLUG retire 1
+```
+
+每本书最多一个生效作者档案。经批准的案例根据章节大纲、题材、标签及中文二元组匹配，进入策划、正文生成与章节重构提示；原始引文留在本地用于审核，不随案例检索发送。默认最多4个相关案例、约2400字符资料预算；可用 writing.craft_case_limit 和 writing.craft_context_chars 调整。
+
+V2 修订后复审通过，会从已消失的问题类别提取待批准经验。批准前检查来源章节已经保存且正文哈希一致；如果后来重写该章，旧经验自动停止参与检索。未来章节的经验不得泄露给较早章节。这里的复审不是独立因果证明，仍需人工确认后才能复用。不会自动批准、不会训练模型、不会上传本地数据库。
+
+本阶段属于语义分析加本地关键词检索，并非向量数据库或全自动自我学习。尚未收集真实人工偏好数据、未测真实写作质量。

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import agents, prompts, review, scorer
+from . import agents, craft_memory, prompts, review, scorer
 from .db import text_digest
 from .llm import LLMError, OpenAICompat
 from .textutil import clean, word_count
@@ -156,11 +156,15 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
         retries = int(w.get("creative_max_repairs", 2))
         if not 0 <= retries <= 10:
             raise CreativeError("creative_max_repairs 必须在0至10之间")
+        query = json.dumps(ctx.get("outline", {}), ensure_ascii=False) + " " + str(project.get("genre", ""))
+        references = craft_memory.retrieve(db, pid, no, query, int(w.get("craft_case_limit", 4)), int(w.get("craft_context_chars", 2400)))
+        extra += craft_memory.render(references)
         design = plan(llm, ctx, extra)
-        record("planned", design=design)
+        record("planned", design=design, craft_ids=[r["id"] for r in references])
         print("[V2] 已完成剧情候选、人物行动与场景构思", flush=True)
         body = agents.write(llm, ctx, stream=stream, extra=extra + "\n\n【创作决策】\n" + guidance(design))
         seen = set()
+        repaired_blockers = []
         for attempt in range(retries + 1):
             digest = text_digest(body)
             record("draft", attempt=attempt, text_hash=digest, body=body)
@@ -171,10 +175,12 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
             record("assessed", attempt=attempt, text_hash=digest, report=report)
             print(f"[V2] 第{attempt + 1}次验收，阻断问题 {len(report['blockers'])} 项", flush=True)
             if not report["blockers"]:
+                craft_memory.propose_repairs(db, pid, no, body, repaired_blockers, report["issues"])
                 record("accepted", attempt=attempt, text_hash=digest)
                 return body, report["issues"]
             if attempt >= retries or not w.get("auto_revise", True):
                 raise CreativeError("语义验收未通过，已保留候选稿及报告，正式正文未保存")
+            repaired_blockers.extend(report["blockers"])
             body, scope = repair(llm, ctx, design, body, report["blockers"], stream, extra)
             record("repaired", attempt=attempt, scope=scope, text_hash=text_digest(body))
         raise CreativeError("创作循环未完成")
