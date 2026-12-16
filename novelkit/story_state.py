@@ -44,6 +44,15 @@ def _quote(item, body):
         raise StoryError("证据不是对应章节的逐字原文")
 
 
+def _event_version(event):
+    return digest({k: v for k, v in event.items() if k != "evidence"})
+
+
+def _prior_versions(db, pid, no):
+    return {str(r["no"]): text_digest(r["text"]) for r in db.q(
+        "SELECT no,text FROM chapter WHERE project_id=? AND no<? AND trim(text)<>''", (pid, no))}
+
+
 def history(db, pid, no):
     """Only version-matching prior snapshots; missing data is not evidence of ignorance."""
     current = {int(r["no"]): text_digest(r["text"]) for r in db.q(
@@ -55,12 +64,17 @@ def history(db, pid, no):
             selected[ch] = row
     events, beliefs = {}, {}
     for ch, row in sorted(selected.items()):
+        if "prior_versions" in row and row["prior_versions"] != {str(k): v for k, v in current.items() if k < ch}:
+            continue
         # Dropping a changed source also drops its dependent edges, not just its text.
+        deps = row.get("dependencies", {})
+        def valid(ref):
+            return ref in events and (ref not in deps or deps[ref] == _event_version(events[ref]))
         for event in row["events"]:
-            if all(c in events for c in event["causes"]):
+            if all(valid(c) for c in event["causes"]):
                 events[event["id"]] = event
         for belief in row["beliefs"]:
-            if belief["event_id"] in events:
+            if valid(belief["event_id"]):
                 beliefs[(belief["character"], belief["topic"])] = belief
     return {"events": list(events.values()), "beliefs": list(beliefs.values())}
 
@@ -88,7 +102,8 @@ def render(prior):
     return "\n\n【已有证据的人物认知与事件因果】\n客观事件不等于每个人知道的事实。人物决策只能使用其认知与当场所得信息；疑似、误解和未知不是客观事实。未记录不等于未知。\n" + json.dumps(prior, ensure_ascii=False)
 
 
-def capture(db, pid, no, body, prior, llm):
+def capture(db, pid, no, body, prior, llm, *, require_current=False):
+    prior_versions = _prior_versions(db, pid, no)
     system = """抽取已写正文中的事件及人物认知变化，不预测后文，不编造人物知道的事情。
 返回JSON：text_hash, events:[{id,description,causes,evidence}], beliefs:[{character,topic,claim,status,event_id,evidence}]。
 事件编号必须为本章号:从1开始的序号，causes只可引用已提供的历史事件或本章更早事件编号；没有明确因果则为空。
@@ -116,7 +131,18 @@ def capture(db, pid, no, body, prior, llm):
         if key in keys or belief["status"] not in ("confirmed", "heard", "suspected", "mistaken", "unknown") or belief["event_id"] not in known:
             raise StoryError("人物认知重复、状态或事件引用无效")
         keys.add(key)
-    _log(db, pid, "story_state_v2", {"chapter": no, "text_hash": digest, "events": events, "beliefs": beliefs})
+    referenced = {c for e in events for c in e["causes"]} | {b["event_id"] for b in beliefs}
+    dependencies = {e["id"]: _event_version(e) for e in prior["events"] if e["id"] in referenced}
+    with db.transaction():
+        if _prior_versions(db, pid, no) != prior_versions:
+            raise StoryError("抽取期间前文版本发生变化")
+        current_events = {e["id"]: _event_version(e) for e in history(db, pid, no)["events"]}
+        if any(current_events.get(k) != v for k, v in dependencies.items()):
+            raise StoryError("抽取期间引用的历史事件发生变化")
+        if require_current and text_digest(db.val("SELECT text FROM chapter WHERE project_id=? AND no=?", (pid, no), "")) != digest:
+            raise StoryError("历史正文在抽取期间发生变化")
+        _log(db, pid, "story_state_v2", {"chapter": no, "text_hash": digest, "events": events, "beliefs": beliefs,
+             "prior_versions": prior_versions, "dependencies": dependencies})
 
 
 def arc_every(cfg):

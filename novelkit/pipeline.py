@@ -16,7 +16,7 @@ from .knowledge import (
     pending_extract_chapters,
     save_chapter_text,
 )
-from .llm import BaseLLM, LLMError
+from .llm import BaseLLM, BudgetError, LLMError
 from .textutil import truncate, word_count
 
 
@@ -107,6 +107,9 @@ def _run_extract_for_saved(
             check_gate=True,
             commit=True,
         )
+    except BudgetError as e:
+        print(f"[预算暂停] 第{no}章正文已保存，记忆抽取待恢复：{e}", flush=True)
+        return {}, str(e)
     except (LLMError, ExtractionError, ConcurrencyError, TimeoutError, ValueError, RuntimeError) as e:
         _record_extract_failure(db, pid, no, e)
         print(f"[抽取失败] 第{no}章正文已保存，但记忆抽取未完成：{e}", flush=True)
@@ -345,15 +348,18 @@ def run_batch(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, count: int,
               auto_plan: int = 5, stop_on_flag: bool = False) -> dict:
     done = []
     stopped_extract = 0
+    stopped_error = 0
     no = start if start else next_chapter_no(db, pid)
     for i in range(count):
         try:
             r = run_chapter(db, pid, project, cfg, llm, no, stream=stream,
                             force=force, auto_plan=max(auto_plan, 1))
-        except PipelineError as e:
+        except (PipelineError, LLMError) as e:
+            stopped_error = no
             print(f"\n[中止] 第{no}章：{e}")
             break
         except KeyboardInterrupt:
+            stopped_error = no
             print("\n[中断] 已保存已完成章节，下次运行会自动续写。")
             break
         if r.get("extract_failed"):
@@ -377,5 +383,6 @@ def run_batch(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, count: int,
         "chapters": done,
         "words": total,
         "stopped_on_extract_error": stopped_extract,
+        "stopped_on_error": stopped_error,
         "pending_extract": pending,
     }

@@ -18,6 +18,10 @@ class LLMError(RuntimeError):
     pass
 
 
+class BudgetError(LLMError):
+    pass
+
+
 def _log(msg: str) -> None:
     print(msg, file=sys.stderr, flush=True)
 
@@ -72,6 +76,29 @@ class OpenAICompat(BaseLLM):
         self.usage_log = None
         self.stream_usage = bool(cfg.get("stream_usage", False))
         self._last_usage = None
+        self.max_api_attempts = cfg.get("max_api_attempts", 0)
+        self.max_reported_tokens = cfg.get("max_reported_tokens", 0)
+        if any(type(v) is not int or v < 0 for v in (self.max_api_attempts, self.max_reported_tokens)):
+            raise ValueError("API预算须为非负整数，0表示不限")
+        self.api_attempts = 0
+        self.reported_tokens = 0
+        self.unknown_usage = 0
+
+    def _check_budget(self):
+        if self.max_api_attempts and self.api_attempts >= self.max_api_attempts:
+            raise BudgetError("本次运行的API请求次数预算已耗尽")
+        if self.max_reported_tokens and (self.unknown_usage or self.reported_tokens >= self.max_reported_tokens):
+            raise BudgetError("本次运行的Token预算已耗尽或上次请求用量未知")
+
+    def _account(self):
+        usage = self._last_usage or {}
+        total = usage.get("total_tokens")
+        if total is None and "prompt_tokens" in usage and "completion_tokens" in usage:
+            total = usage["prompt_tokens"] + usage["completion_tokens"]
+        if total is None:
+            self.unknown_usage += 1
+        else:
+            self.reported_tokens += total
 
     def _post(self, payload: dict, stream: bool):
         url = self.base_url + "/chat/completions"
@@ -116,6 +143,8 @@ class OpenAICompat(BaseLLM):
             payload["stream_options"] = {"include_usage": True}
         last = None
         for attempt in range(3):
+            self._check_budget()
+            self.api_attempts += 1
             started = time.monotonic()
             self._last_usage = None
             status = "failed"
@@ -136,6 +165,7 @@ class OpenAICompat(BaseLLM):
                     raise
                 time.sleep(1.5 * (attempt + 1))
             finally:
+                self._account()
                 try:
                     model_usage.record(self.usage_log, task, payload["model"], status, time.monotonic() - started, self._last_usage)
                 except OSError as e:

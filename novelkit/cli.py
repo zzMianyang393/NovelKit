@@ -244,7 +244,7 @@ def cmd_write(args) -> int:
     n = args.chapters or 1
     res = run_batch(db, pid, p, cfg, llm, n, start=args.start, stream=stream, force=args.force,
                     auto_plan=args.plan_ahead, stop_on_flag=args.stop_on_flag)
-    return 1 if res.get("stopped_on_extract_error") else 0
+    return 1 if res.get("stopped_on_extract_error") or res.get("stopped_on_error") else 0
 
 
 def cmd_auto(args) -> int:
@@ -262,7 +262,7 @@ def cmd_auto(args) -> int:
     res = run_batch(db, pid, p, cfg, llm, count, start=nxt, stream=not args.no_stream,
                     force=args.force, auto_plan=args.plan_ahead, stop_on_flag=args.stop_on_flag)
     print(report.status(db, pid))
-    return 1 if res.get("stopped_on_extract_error") else 0
+    return 1 if res.get("stopped_on_extract_error") or res.get("stopped_on_error") else 0
 
 
 def cmd_brief(args) -> int:

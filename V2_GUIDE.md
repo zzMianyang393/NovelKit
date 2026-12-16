@@ -164,3 +164,35 @@ helpful也可替换为neutral或harmful；同一案例与运行取最新人工�
 新增任务名character_decision、scene_write、scene_repair、style_drift可用于原有llm.task_models及writing.external_models路由。初次创作子检查点依赖checkpoint_v2；外部桥接依然通过文件交换推进。开启新增模式前建议先备份数据库，在小样本上观察质量与用量。
 
 新增7项离线测试，累计135项通过；模型替身验证实际流水线、人物输入隔离、场景中断恢复、场景修复和整章复审、文风报告版本与证据，以及诊断不绕过原有门禁。尚无真实模型对照、完整冲突仲裁或文学质量提升证据。
+
+## 第八批：历史认知回填、API预算和人工盲评
+
+历史作品可以使用新版结构化人物认知，无须重写历史正文。默认仅检查，不修改数据库，也不调用模型：
+
+```bash
+python -m novelkit.backfill --project YOUR_SLUG --from 1 --to 20
+python -m novelkit.backfill --project YOUR_SLUG --from 1 --to 20 --apply
+```
+
+每批最多连续20章，建议从最早章节按顺序执行。--apply需要已配置真实API，禁止使用离线演示模型。状态为current、needs_backfill、missing_body；有效记录不重复抽取，缺章或抽取失败即停止，已完成记录保留。回填只追加认知日志，不重写正文、标题、大纲或原有抽取资料。新记录绑定前文正文版本以及实际引用的历史事件描述与因果；同一事件编号对应的内容重新抽取发生变化时，依赖记录不再生效。历史正文变化会保守地使后续新记录失效。旧格式记录仍兼容读取，建议回填升级其版本绑定。回填期间发现引用版本或当前正文发生变化则拒绝保存。该命令尚未接入外部AI文件交换模式，也不提供全书自动重审；历史回填真实性需人工抽查。
+
+真实API配置llm新增以下可选预算（0表示不限）：
+
+```json
+{"max_api_attempts": 30, "max_reported_tokens": 100000, "stream_usage": true}
+```
+
+请求次数包括失败与自动重试，在发起下一次请求前严格限制。Token阈值依据服务商已返回的total_tokens（或输入、输出之和），达到阈值或出现未知用量后停止继续调用；单次请求可能超过剩余阈值，因此不是精确的硬Token上限。流式服务商须支持返回usage，否则预算模式会暂停。预算按当前OpenAICompat实例累计，重新启动命令会重新计数，不能代替服务商账户级/月度额度。预算暂停时保留创作检查点；如果正文已保存而记忆尚未抽取，不将预算暂停写为抽取失败旗标，之后恢复原流程。批量创作出现质量或预算阻断、键盘中断时返回非零退出码，不再误报成功。外部客户端的实际Token与费用仍无法测量或限制。
+
+新增人工配对盲评工具。先在两个独立测试数据库中使用相同初始设定、前文、模型、预算分别运行V1（creative_v2=false）和V2，并记录实际配置。不要拿正在连载的数据库直接实验。工具仅比较已经存在的连续正文，不生成小说：
+
+```bash
+python -m novelkit.benchmark prepare --v1 data/v1.db --v2 data/v2.db --project YOUR_SLUG --from 1 --to 3 --out data/bench-3
+python -m novelkit.benchmark score --out data/bench-3 data/reader1.json data/reader2.json
+```
+
+prepare检查两份数据库独立、基础作品设定一致、连续章节完整，将版本随机对应到blind/A.md、B.md并提供rating.json。只向评审提供blind目录，不提供private_key.json。每位评审使用独立编号填写A/B各六项1至10分：plot剧情、character人物、prose文字表达、pacing节奏、continuity连贯性、read_on追读意愿；preference为A/B/tie。score检查实验ID、重复评审和正文哈希，统计各维度均分、V2-V1分差及偏好票数。作者名或正文内容本身可能暴露版本，因此不是强匿名；工具不验证模型、预算及完整初始状态等实验条件是否真的相同，须由实验组织者记录并控制。建议先3章，再20章、50章，并记录完成率、Token、耗时、人工修订量。不能把测试替身的分数当真实质量结论。
+
+根目录AGENTS.md提供外部AI执行约束，与V2文件桥接配合；旧客户端本地Skills如仍指向旧流程，需同步更新。该规范不等于自动安装插件或自动调用不同模型。
+
+新增13项离线测试，累计148项通过。实际模型API、用户历史正文回填及人工盲评尚未运行。尚未完成历史多章安全重构、跨服务商路由及实际质量验收。
