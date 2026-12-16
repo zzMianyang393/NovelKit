@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import agents, craft_memory, expectations, learning, prompts, review, scorer, story_state, workflow
+from . import agents, craft_memory, expectations, learning, prompts, review, scene_engine, scorer, story_state, workflow
 from .db import text_digest
 from .llm import LLMError, OpenAICompat
 from .textutil import clean, word_count
@@ -172,6 +172,15 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
         extra += story_state.render(prior)
         if story_state.enabled(cfg, llm, "expectation_ledger_v2"):
             extra += expectations.render(db, pid, no, int(w.get("expectation_context_chars", 2400)))
+        scene_mode = bool(w.get("scene_write_v2", False))
+        decision_mode = bool(w.get("character_decision_v2", False))
+        def generate(design, suffix="", initial=False):
+            instruction = extra + "\n\n【创作决策】\n" + guidance(design) + suffix
+            if not (scene_mode or decision_mode):
+                return agents.write(llm, ctx, stream=stream, extra=instruction), []
+            return scene_engine.generate(llm, ctx, design, prior, instruction, decisions=decision_mode, scenes=scene_mode,
+                                         progress=state.get("scene_progress") if initial else None,
+                                         save=(lambda progress: persist("planned", scene_progress=progress)) if initial else (lambda progress: None), stream=stream)
         if resume and workflow.enabled(cfg, llm, "checkpoint_v2"):
             checkpoint = workflow.Checkpoint(db, pid, no, workflow.fingerprint(db, pid, no, title, ctx, cfg, llm, extra))
             state = checkpoint.load()
@@ -188,8 +197,8 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
             persist("planned", design=design, attempt=0, seen=[], repaired_blockers=[])
             print("[V2] 已完成剧情候选、人物行动与场景构思", flush=True)
         if state["stage"] == "planned":
-            body = agents.write(llm, ctx, stream=stream, extra=extra + "\n\n【创作决策】\n" + guidance(state["design"]))
-            persist("draft", body=body)
+            body, sections = generate(state["design"], initial=True)
+            persist("draft", body=body, sections=sections)
             record("draft", attempt=0, text_hash=text_digest(body), body=body)
         while state["attempt"] <= retries:
             body, attempt = state["body"], state["attempt"]
@@ -198,6 +207,8 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
                 if word_count(body) < 150 or digest in state["seen"]:
                     raise CreativeError("候选正文过短或修订没有产生有效变化")
                 report = assess(llm, db, pid, project, cfg, no, title, ctx, body, prev_texts)
+                if w.get("style_drift_v2", False):
+                    report["style_drift"] = scene_engine.style_audit(llm, body, references, prev_texts)
                 persist("assessed", report=report, seen=state["seen"] + [digest])
                 record("assessed", attempt=attempt, text_hash=digest, report=report)
             else:
@@ -234,11 +245,18 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
                 design = plan(llm, ctx, extra + "\n\n【失败方案与证据：必须改变导致失败的情节选择】\n" + feedback)
                 if guidance(design) == guidance(state["design"]):
                     raise CreativeError("剧情重构没有产生新方案")
-                body = agents.write(llm, ctx, stream=stream, extra=extra + "\n\n【创作决策】\n" + guidance(design) + "\n\n【必须解决的问题】\n" + feedback)
+                body, sections = generate(design, "\n\n【必须解决的问题】\n" + feedback)
                 scope = "replan"
             else:
-                body, scope = repair(llm, ctx, design, body, blockers, stream, extra + reflection, force_chapter=bool(repeated))
-            persist("draft", design=design, body=body, attempt=attempt+1, repaired_blockers=state["repaired_blockers"] + blockers)
+                sections = state.get("sections", [])
+                idx = scene_engine.repair_target(body, sections, blockers) if scene_mode and not repeated else None
+                if idx is not None:
+                    body, sections = scene_engine.rewrite(llm, ctx, extra, design, sections, idx, blockers, stream)
+                    scope = "scene"
+                else:
+                    body, scope = repair(llm, ctx, design, body, blockers, stream, extra + reflection, force_chapter=bool(repeated))
+                    sections = []
+            persist("draft", design=design, body=body, sections=sections, attempt=attempt+1, repaired_blockers=state["repaired_blockers"] + blockers)
             record("repaired", attempt=attempt, scope=scope, text_hash=text_digest(body))
             record("draft", attempt=attempt+1, text_hash=text_digest(body), body=body)
         raise CreativeError("创作循环未完成")
