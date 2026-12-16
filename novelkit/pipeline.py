@@ -114,7 +114,7 @@ def _run_extract_for_saved(
         return {"flags": 1}, str(e)
 
     try:
-        agents.rollup_summaries(db, pid, no, llm, cfg)
+        agents.rollup_summaries(db, pid, no, None if getattr(llm, "offline_summary", False) else llm, cfg)
     except Exception as e:  # noqa: BLE001
         print(f"[摘要] 阶段综述更新失败（不影响正文）：{e}")
     return stats, ""

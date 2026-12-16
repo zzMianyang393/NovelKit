@@ -74,3 +74,43 @@ creative_checkpoint表按项目和章节保存最近完成的planned、draft、a
 已完成的单次审核组合可以复用；组合审核中途失败会重跑该组合，不提供逐Token恢复。新方案写作过程中中断可能重做该轮修复。仍沿用原有正文保存后记忆抽取的恢复机制。尚不具备全局并发调度、历史多章自动重构、完整读者期待台账或真实模型质量验证。
 
 本阶段新增12项离线测试；全部109项通过。测试使用模型替身与干净项目副本，不上传真实小说、密钥或本地数据库。
+
+## 第五批：外部 AI 代跑、任务模型路由和用量记录
+
+外部模型代跑不再必须使用旧的 prompt/ingest/apply 路径。新增文件交换桥接，运行真正的 V2 流水线，不需要 API Key：
+
+```bash
+python -m novelkit.external --project YOUR_SLUG --to 10
+```
+
+程序会执行到下一次需要模型响应的位置，然后以退出码75暂停；最后一行JSON包含status=waiting及request/response文件路径。Codex、WorkBuddy等外部客户端读取request文件中的messages，执行该任务，将返回内容写入指定response文件：
+
+```json
+{"request_id":"从请求文件原样复制","content":"模型实际返回的正文或JSON字符串"}
+```
+
+JSON任务的content也可直接写入JSON对象或数组。保存响应后重复同一运行命令，直到status=complete（退出码0）或status=blocked（退出码1）。不要伪造审核结果，也不要直接改数据库以跳过审核。请求与响应按数据库路径、项目、session、章节、任务、实际提示词和模型标签绑定；已有响应可以复用，修改提示词或路由产生新请求。需要重新向模型发出请求时可使用新的--session。默认交换目录在数据库同级external/下，通常为data/external/，内含未发布正文和完整提示词，不要上传或公开。--exchange可指定其他本地目录。默认阶段摘要在此模式中使用机械汇总；剧情策划、创作、双审、修订、人物认知、跨章审核和抽取依然通过V2工作流。等待外部抽取不是抽取失败。
+
+外部代跑可在writing.external_models按任务指定供客户端选择模型的标签，例如：
+
+```json
+{"default":"writer","review_editor":"reviewer-A","review_reader":"reviewer-B"}
+```
+
+这只是请求元数据，外部客户端必须实际调用相应模型；NovelKit无法验证外部模型身份，不会直接操控其他客户端。
+
+真实OpenAI兼容API可在llm.task_models中按任务覆盖模型名称，例如：
+
+```json
+{"creative_plan":"YOUR_PLANNER","write":"YOUR_WRITER","review_editor":"YOUR_REVIEWER","review_reader":"YOUR_REVIEWER","extract":"YOUR_EXTRACTOR"}
+```
+
+请用服务商实际支持的模型ID替换占位符。未指定任务仍使用既有model/extract_model回退规则。各模型仍通过同一个已配置的OpenAI兼容服务地址访问；不提供跨服务商自动路由。任务路由变化会使旧创作检查点失效。
+
+API调用默认写入本地data/model_usage.jsonl（实际位置为配置数据库同级；可通过llm.usage_log设为false关闭，或设为文件路径）。记录模型、任务、耗时、结果状态与服务商实际返回的Token字段；不保存请求正文、API Key、响应正文或异常细节。流式用量需服务商支持，可开启llm.stream_usage请求返回usage，遇不兼容的400/422响应会移除该选项重试。缺失用量不伪造、不估算，不等于实际消耗为零。统计命令：
+
+```bash
+python -m novelkit.model_usage
+```
+
+本阶段新增11项离线测试；累计120项通过。包含真实V2流程与外部文件交换桥接的集成测试，以及模拟HTTP响应的任务路由、流式/非流式用量统计测试。没有请求真实付费API，也未验证Codex/WorkBuddy实际端到端代跑。暂未实现预算硬限制、真实费用换算、经验应用效果统计或真实小说盲测。

@@ -11,6 +11,7 @@ import urllib.request
 from typing import Any
 
 from .textutil import extract_json
+from . import model_usage
 
 
 class LLMError(RuntimeError):
@@ -65,6 +66,12 @@ class OpenAICompat(BaseLLM):
         self.timeout = int(cfg.get("timeout", 300))
         self.json_mode = bool(cfg.get("json_mode", True))
         self.name = f"openai-compat:{self.model}"
+        self.task_models = cfg.get("task_models", {})
+        if not isinstance(self.task_models, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not v.strip() for k, v in self.task_models.items()):
+            raise ValueError("llm.task_models 必须为任务名到模型名的映射")
+        self.usage_log = None
+        self.stream_usage = bool(cfg.get("stream_usage", False))
+        self._last_usage = None
 
     def _post(self, payload: dict, stream: bool):
         url = self.base_url + "/chat/completions"
@@ -88,6 +95,7 @@ class OpenAICompat(BaseLLM):
             return resp
         with resp:
             obj = json.loads(resp.read().decode("utf-8"))
+        self._last_usage = model_usage.reported_usage(obj.get("usage"))
         try:
             return obj["choices"][0]["message"]["content"] or ""
         except Exception as e:  # noqa: BLE001
@@ -96,7 +104,7 @@ class OpenAICompat(BaseLLM):
     def chat(self, messages, model=None, temperature=None, max_tokens=None,
              stream=False, json_mode=False, task="") -> str:
         payload = {
-            "model": model or self.model,
+            "model": self.task_models.get(task, model or self.model),
             "messages": messages,
             "temperature": self.temperature if temperature is None else temperature,
             "max_tokens": max_tokens or self.max_tokens,
@@ -104,22 +112,34 @@ class OpenAICompat(BaseLLM):
         }
         if json_mode and self.json_mode:
             payload["response_format"] = {"type": "json_object"}
+        if stream and self.stream_usage:
+            payload["stream_options"] = {"include_usage": True}
         last = None
         for attempt in range(3):
+            started = time.monotonic()
+            self._last_usage = None
+            status = "failed"
             try:
-                if not stream:
-                    return self._post(payload, False)
-                return self._stream(payload)
+                result = self._stream(payload) if stream else self._post(payload, False)
+                status = "ok"
+                return result
             except LLMError as e:
                 last = e
                 msg = str(e)
                 # 有些网关不认 response_format，退回普通模式再试
-                if payload.get("response_format") and ("HTTP 400" in msg or "HTTP 422" in msg):
-                    payload.pop("response_format", None)
-                    continue
+                if "HTTP 400" in msg or "HTTP 422" in msg:
+                    if payload.pop("stream_options", None) is not None:
+                        continue
+                    if payload.pop("response_format", None) is not None:
+                        continue
                 if "HTTP 4" in msg and "429" not in msg:
                     raise
                 time.sleep(1.5 * (attempt + 1))
+            finally:
+                try:
+                    model_usage.record(self.usage_log, task, payload["model"], status, time.monotonic() - started, self._last_usage)
+                except OSError as e:
+                    _log(f"[模型统计] 无法写入本地调用记录：{type(e).__name__}")
         raise last or LLMError("未知错误")
 
     def _stream(self, payload: dict) -> str:
@@ -136,6 +156,9 @@ class OpenAICompat(BaseLLM):
                     break
                 try:
                     obj = json.loads(data)
+                    usage = model_usage.reported_usage(obj.get("usage"))
+                    if usage is not None:
+                        self._last_usage = usage
                     delta = obj["choices"][0].get("delta", {})
                     piece = delta.get("content") or ""
                 except Exception:
@@ -329,4 +352,6 @@ def build_llm(cfg: dict) -> BaseLLM:
         raise LLMError(
             "缺少 API Key。请设置环境变量 NOVEL_API_KEY，或运行 `python novel.py setup` 写入配置；"
             "也可以加 `--provider mock` 先用离线演示模式跑通流程。")
-    return OpenAICompat(llm_cfg, extract_temperature=et)
+    llm = OpenAICompat(llm_cfg, extract_temperature=et)
+    llm.usage_log = model_usage.log_path(cfg)
+    return llm
