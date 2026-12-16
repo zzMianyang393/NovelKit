@@ -184,28 +184,34 @@ def run_chapter(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, no: int,
         print(text, flush=True)
     print(f"\n[初稿] {wc} 字", flush=True)
 
-    # 2) 审稿 + 修订
+    # 2) 审稿 + 修订；审核不可用或严重问题未解决时禁止落盘。
     issues = []
     wcfg = cfg.get("writing", {})
+    changed_since_review = False
     if wcfg.get("critique", True):
         print("[审稿] 一致性检查…", flush=True)
-        issues = agents.critique(llm, critic_context(db, pid, no, ctx), text)
+        try:
+            issues = agents.critique(llm, critic_context(db, pid, no, ctx), text)
+        except LLMError as e:
+            raise PipelineError(f"第{no}章审稿失败，正文未保存：{e}") from e
         high = [i for i in issues if i["severity"] == "high"]
         mid = [i for i in issues if i["severity"] == "mid"]
         print(f"[审稿] 发现 {len(issues)} 个问题（high {len(high)} / mid {len(mid)}）")
         for i in issues[:6]:
             print(f"       · [{i['severity']}] {i['kind']}：{truncate(i['message'], 90)}")
-        if issues and wcfg.get("auto_revise", True) and (high or len(mid) >= 2):
+        if high or len(mid) >= 2:
+            if not wcfg.get("auto_revise", True):
+                raise PipelineError(f"第{no}章审稿存在阻断问题且自动修订已禁用，正文未保存")
             print("[修订] 按问题重写全章…", flush=True)
             try:
                 fixed = agents.revise(llm, ctx, text, high + mid, stream=stream)
-                if word_count(fixed) >= int(wc * 0.55):
-                    text, wc = fixed, word_count(fixed)
-                    print(f"[修订] 完成，{wc} 字")
-                else:
-                    print("[修订] 新稿明显偏短，保留初稿")
             except LLMError as e:
-                print(f"[修订] 失败，保留初稿：{e}")
+                raise PipelineError(f"第{no}章修订失败，正文未保存：{e}") from e
+            if word_count(fixed) < int(wc * 0.55):
+                raise PipelineError(f"第{no}章修订稿明显偏短，正文未保存")
+            text, wc = fixed, word_count(fixed)
+            changed_since_review = True
+            print(f"[修订] 完成，{wc} 字")
 
     # 2.5) 100分制质量评分门禁 + 低于及格线自动打回重写循环
     from . import scorer
@@ -239,8 +245,26 @@ def run_chapter(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, no: int,
             {"severity": "high", "kind": d["dim"], "message": d["reason"], "evidence": f"{d['points']}分", "fix": d["fix"]}
             for d in rep["deductions"]
         ]
-        text = agents.revise(llm, ctx, text, score_issues, stream=stream)
+        try:
+            text = agents.revise(llm, ctx, text, score_issues, stream=stream)
+        except LLMError as e:
+            raise PipelineError(f"第{no}章评分修订失败，正文未保存：{e}") from e
         wc = word_count(text)
+        changed_since_review = True
+
+    # 对最终版本重新审稿。首次通过不意味着后续重写稿仍然合格。
+    if wcfg.get("critique", True) and changed_since_review:
+        print("[复审] 校验最终修订稿…", flush=True)
+        try:
+            issues = agents.critique(llm, critic_context(db, pid, no, ctx), text)
+        except LLMError as e:
+            raise PipelineError(f"第{no}章最终复审失败，正文未保存：{e}") from e
+        high = [i for i in issues if i["severity"] == "high"]
+        mid = [i for i in issues if i["severity"] == "mid"]
+        if high or len(mid) >= 2:
+            raise PipelineError(
+                f"第{no}章最终复审仍有阻断问题（high {len(high)} / mid {len(mid)}），正文未保存"
+            )
 
     # 3) 落盘（正文入库为 pending，数据库提交后再同步生成文件副本）
     cur_hash = save_chapter_text(db, pid, no, text, title)
