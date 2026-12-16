@@ -21,7 +21,7 @@ DB_ARC = "db/novel.db"
 
 # 每个项目表里与 project 关联的列（chunk_fts 通过 chunk.id 关联，单独处理）
 PROJECT_TABLES = (
-    "flag", "summary", "foreshadow", "timeline_event", "world_entry", "relation",
+    "creative_checkpoint", "craft_case", "flag", "summary", "foreshadow", "timeline_event", "world_entry", "relation",
     "character_state", "character", "chapter", "volume", "chunk", "run_log", "metric", "chapter_version", "note",
 )
 
