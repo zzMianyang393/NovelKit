@@ -162,6 +162,16 @@ def run_chapter(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, no: int,
         print(f"[跳过] 第{no}章已有正文（{ch['word_count']}字）。要重写请加 --force。")
         return {"no": no, "skipped": True}
 
+    from . import creative, story_state
+    if creative.enabled(cfg, llm) and story_state.enabled(cfg, llm, "arc_review_v2"):
+        try:
+            every = story_state.arc_every(cfg)
+            boundary = ((no - 1) // every) * every
+            if boundary:
+                story_state.arc_review(db, pid, dict(project), cfg, llm, boundary)
+        except (story_state.StoryError, LLMError, ValueError, TypeError, KeyError) as e:
+            raise PipelineError(f"跨章审核未通过，停止写第{no}章：{e}") from e
+
     ch = ensure_outline(db, pid, project, cfg, llm, no, auto_plan)
     ctx = build_context(db, pid, no, cfg, project)
     outline_text = ctx["outline_text"]
@@ -172,7 +182,6 @@ def run_chapter(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, no: int,
     if not stream:
         print(render_outline(ctx["outline"])[:600])
 
-    from . import creative
     prev_rows = db.q(
         "SELECT no, title, text FROM chapter WHERE project_id=? AND no>=? AND no<? AND text<>'' ORDER BY no",
         (pid, max(1, no - 5), no),

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import agents, craft_memory, prompts, review, scorer
+from . import agents, craft_memory, prompts, review, scorer, story_state
 from .db import text_digest
 from .llm import LLMError, OpenAICompat
 from .textutil import clean, word_count
@@ -159,6 +159,9 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
         query = json.dumps(ctx.get("outline", {}), ensure_ascii=False) + " " + str(project.get("genre", ""))
         references = craft_memory.retrieve(db, pid, no, query, int(w.get("craft_case_limit", 4)), int(w.get("craft_context_chars", 2400)))
         extra += craft_memory.render(references)
+        use_state = story_state.enabled(cfg, llm, "story_state_v2")
+        prior = story_state.context(db, pid, no, ctx.get("outline", {}), int(w.get("story_context_chars", 3000))) if use_state else {"events": [], "beliefs": []}
+        extra += story_state.render(prior)
         design = plan(llm, ctx, extra)
         record("planned", design=design, craft_ids=[r["id"] for r in references])
         print("[V2] 已完成剧情候选、人物行动与场景构思", flush=True)
@@ -175,6 +178,10 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
             record("assessed", attempt=attempt, text_hash=digest, report=report)
             print(f"[V2] 第{attempt + 1}次验收，阻断问题 {len(report['blockers'])} 项", flush=True)
             if not report["blockers"]:
+                if story_state.enabled(cfg, llm, "arc_review_v2") and no % story_state.arc_every(cfg) == 0:
+                    story_state.arc_review(db, pid, dict(project), cfg, llm, no, (title, body))
+                if use_state:
+                    story_state.capture(db, pid, no, body, prior, llm)
                 craft_memory.propose_repairs(db, pid, no, body, repaired_blockers, report["issues"])
                 record("accepted", attempt=attempt, text_hash=digest)
                 return body, report["issues"]
