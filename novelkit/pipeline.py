@@ -162,17 +162,29 @@ def run_chapter(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, no: int,
         print(f"[跳过] 第{no}章已有正文（{ch['word_count']}字）。要重写请加 --force。")
         return {"no": no, "skipped": True}
 
-    from . import creative, story_state
+    from . import creative, story_state, workflow
+    passed_arc = None
     if creative.enabled(cfg, llm) and story_state.enabled(cfg, llm, "arc_review_v2"):
         try:
             every = story_state.arc_every(cfg)
             boundary = ((no - 1) // every) * every
             if boundary:
-                story_state.arc_review(db, pid, dict(project), cfg, llm, boundary)
-        except (story_state.StoryError, LLMError, ValueError, TypeError, KeyError) as e:
+                passed_arc = story_state.arc_review(db, pid, dict(project), cfg, llm, boundary)
+        except (story_state.StoryError, LLMError, TimeoutError, ValueError, TypeError, KeyError) as e:
             raise PipelineError(f"跨章审核未通过，停止写第{no}章：{e}") from e
 
     ch = ensure_outline(db, pid, project, cfg, llm, no, auto_plan)
+    if passed_arc and no == boundary + 1 and not force and workflow.enabled(cfg, llm, "dynamic_outline_v2"):
+        try:
+            if workflow.adapt(db, pid, dict(project), cfg, llm, no, passed_arc):
+                print("[V2] 已按阶段审查调整未创作大纲", flush=True)
+            ch = db.one("SELECT * FROM chapter WHERE project_id=? AND no=?", (pid, no))
+        except (LLMError, TimeoutError, ValueError, TypeError, KeyError) as e:
+            raise PipelineError(f"动态大纲调整失败，停止写第{no}章：{e}") from e
+    basis = workflow.chapter_basis(db, pid, no) if creative.enabled(cfg, llm) else None
+    if force and basis is not None:
+        with db.transaction():
+            workflow.clear(db, pid, no)
     ctx = build_context(db, pid, no, cfg, project)
     outline_text = ctx["outline_text"]
 
@@ -190,7 +202,7 @@ def run_chapter(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, no: int,
     title = ch["title"] or f"第{no}章"
     if creative.enabled(cfg, llm):
         try:
-            text, issues = creative.compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream, extra)
+            text, issues = creative.compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream, extra, resume=not force)
         except creative.CreativeError as e:
             raise PipelineError(f"第{no}章 V2 创作中止：{e}") from e
         wc = word_count(text)
@@ -284,7 +296,11 @@ def run_chapter(db: DB, pid: int, project, cfg: dict, llm: BaseLLM, no: int,
                 )
 
     # 3) 落盘（正文入库为 pending，数据库提交后再同步生成文件副本）
-    cur_hash = save_chapter_text(db, pid, no, text, title)
+    with db.transaction():
+        if basis is not None and workflow.chapter_basis(db, pid, no) != basis:
+            raise PipelineError(f"第{no}章创作期间正文或大纲已变化，拒绝覆盖新版本")
+        cur_hash = save_chapter_text(db, pid, no, text, title, commit=False)
+        workflow.clear(db, pid, no)
     path, file_err = _safe_save_chapter_file(cfg, no, title, text, project["slug"])
     pf = cfg.get("platform", {})
     lo, hi = int(pf.get("min_chapter_words", 1000)), int(pf.get("max_chapter_words", 50000))

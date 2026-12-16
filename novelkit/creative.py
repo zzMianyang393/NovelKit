@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import agents, craft_memory, prompts, review, scorer, story_state
+from . import agents, craft_memory, prompts, review, scorer, story_state, workflow
 from .db import text_digest
 from .llm import LLMError, OpenAICompat
 from .textutil import clean, word_count
@@ -144,12 +144,20 @@ def repair(llm, ctx, design, body, blockers, stream, extra=""):
     return clean(revised), "chapter"
 
 
-def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True, extra=""):
-    """Candidate drafts and audit reports go to the local run_log, never to canon on failure."""
+def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True, extra="", resume=True):
+    """Resume only version-matching checkpoints; rejected drafts never enter canon."""
     run_id = uuid.uuid4().hex
+    checkpoint = None
+    state = {}
+
     def record(stage, **data):
         with db.transaction():
             db.log(pid, "creative_v2", json.dumps(dict(run_id=run_id, chapter=no, stage=stage, **data), ensure_ascii=False))
+
+    def persist(stage, **data):
+        state.update(data, stage=stage, run_id=run_id)
+        if checkpoint:
+            checkpoint.save(state)
 
     w = cfg.get("writing", {})
     try:
@@ -162,35 +170,78 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
         use_state = story_state.enabled(cfg, llm, "story_state_v2")
         prior = story_state.context(db, pid, no, ctx.get("outline", {}), int(w.get("story_context_chars", 3000))) if use_state else {"events": [], "beliefs": []}
         extra += story_state.render(prior)
-        design = plan(llm, ctx, extra)
-        record("planned", design=design, craft_ids=[r["id"] for r in references])
-        print("[V2] 已完成剧情候选、人物行动与场景构思", flush=True)
-        body = agents.write(llm, ctx, stream=stream, extra=extra + "\n\n【创作决策】\n" + guidance(design))
-        seen = set()
-        repaired_blockers = []
-        for attempt in range(retries + 1):
+        if resume and workflow.enabled(cfg, llm, "checkpoint_v2"):
+            checkpoint = workflow.Checkpoint(db, pid, no, workflow.fingerprint(db, pid, no, title, ctx, cfg, llm, extra))
+            state = checkpoint.load()
+            if state and state.get("stage") != "closed":
+                run_id = state["run_id"]
+                print(f"[V2] 从 {state['stage']} 检查点恢复第{no}章", flush=True)
+            else:
+                state = {}
+        if state.get("stage") == "accepted":
+            return state["body"], state["report"]["issues"]
+        if not state:
+            design = plan(llm, ctx, extra)
+            record("planned", design=design, craft_ids=[r["id"] for r in references])
+            persist("planned", design=design, attempt=0, seen=[], repaired_blockers=[])
+            print("[V2] 已完成剧情候选、人物行动与场景构思", flush=True)
+        if state["stage"] == "planned":
+            body = agents.write(llm, ctx, stream=stream, extra=extra + "\n\n【创作决策】\n" + guidance(state["design"]))
+            persist("draft", body=body)
+            record("draft", attempt=0, text_hash=text_digest(body), body=body)
+        while state["attempt"] <= retries:
+            body, attempt = state["body"], state["attempt"]
             digest = text_digest(body)
-            record("draft", attempt=attempt, text_hash=digest, body=body)
-            if word_count(body) < 150 or digest in seen:
-                raise CreativeError("候选正文过短或修订没有产生有效变化")
-            seen.add(digest)
-            report = assess(llm, db, pid, project, cfg, no, title, ctx, body, prev_texts)
-            record("assessed", attempt=attempt, text_hash=digest, report=report)
+            if state["stage"] == "draft":
+                if word_count(body) < 150 or digest in state["seen"]:
+                    raise CreativeError("候选正文过短或修订没有产生有效变化")
+                report = assess(llm, db, pid, project, cfg, no, title, ctx, body, prev_texts)
+                persist("assessed", report=report, seen=state["seen"] + [digest])
+                record("assessed", attempt=attempt, text_hash=digest, report=report)
+            else:
+                report = state["report"]
             print(f"[V2] 第{attempt + 1}次验收，阻断问题 {len(report['blockers'])} 项", flush=True)
-            if not report["blockers"]:
-                if story_state.enabled(cfg, llm, "arc_review_v2") and no % story_state.arc_every(cfg) == 0:
+            if not report["blockers"] and story_state.enabled(cfg, llm, "arc_review_v2") and no % story_state.arc_every(cfg) == 0:
+                try:
                     story_state.arc_review(db, pid, dict(project), cfg, llm, no, (title, body))
+                except story_state.ArcBlocked as e:
+                    high = [i for i in e.report["issues"] if i["severity"] == "high"]
+                    if not workflow.enabled(cfg, llm, "creative_replan_v2") or any(i["chapter"] != no for i in high):
+                        raise
+                    report = dict(report, blockers=[dict(i, source="arc") for i in high])
+                    persist("assessed", report=report)
+                    record("arc_rejected", attempt=attempt, report=e.report)
+            if not report["blockers"]:
                 if use_state:
                     story_state.capture(db, pid, no, body, prior, llm)
-                craft_memory.propose_repairs(db, pid, no, body, repaired_blockers, report["issues"])
+                craft_memory.propose_repairs(db, pid, no, body, state["repaired_blockers"], report["issues"])
+                persist("accepted")
                 record("accepted", attempt=attempt, text_hash=digest)
                 return body, report["issues"]
             if attempt >= retries or not w.get("auto_revise", True):
                 raise CreativeError("语义验收未通过，已保留候选稿及报告，正式正文未保存")
-            repaired_blockers.extend(report["blockers"])
-            body, scope = repair(llm, ctx, design, body, report["blockers"], stream, extra)
+            blockers = report["blockers"]
+            design = state["design"]
+            structural = {"剧情", "逻辑", "重复", "节奏", "连贯性", "追读意愿", "剧情停滞", "人物", "人物动机", "主线"}
+            if workflow.enabled(cfg, llm, "creative_replan_v2") and any(i["kind"] in structural or i.get("source") == "arc" for i in blockers):
+                feedback = json.dumps({"failed_design": design, "blockers": blockers}, ensure_ascii=False)
+                design = plan(llm, ctx, extra + "\n\n【失败方案与证据：必须改变导致失败的情节选择】\n" + feedback)
+                if guidance(design) == guidance(state["design"]):
+                    raise CreativeError("剧情重构没有产生新方案")
+                body = agents.write(llm, ctx, stream=stream, extra=extra + "\n\n【创作决策】\n" + guidance(design) + "\n\n【必须解决的问题】\n" + feedback)
+                scope = "replan"
+            else:
+                body, scope = repair(llm, ctx, design, body, blockers, stream, extra)
+            persist("draft", design=design, body=body, attempt=attempt+1, repaired_blockers=state["repaired_blockers"] + blockers)
             record("repaired", attempt=attempt, scope=scope, text_hash=text_digest(body))
+            record("draft", attempt=attempt+1, text_hash=text_digest(body), body=body)
         raise CreativeError("创作循环未完成")
-    except (LLMError, ValueError, RuntimeError, TypeError, KeyError) as e:
+    except (LLMError, TimeoutError) as e:
+        # Service interruption is retryable; retain last completed stage.
+        record("failed", error=str(e)[:1000])
+        raise CreativeError(str(e)) from e
+    except (ValueError, RuntimeError, TypeError, KeyError) as e:
+        if checkpoint:
+            persist("closed")
         record("failed", error=str(e)[:1000])
         raise CreativeError(str(e)) from e

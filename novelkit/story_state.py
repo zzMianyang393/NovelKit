@@ -11,6 +11,12 @@ class StoryError(ValueError):
     pass
 
 
+class ArcBlocked(StoryError):
+    def __init__(self, message, report):
+        super().__init__(message)
+        self.report = report
+
+
 def enabled(cfg, llm, key):
     return bool(cfg.get("writing", {}).get(key, isinstance(llm, OpenAICompat)))
 
@@ -150,5 +156,5 @@ def arc_review(db, pid, project, cfg, llm, end, candidate=None):
     _log(db, pid, "arc_review_v2", data)
     high = [i for i in data["issues"] if i["severity"] == "high"]
     if high:
-        raise StoryError(f"第{start}至{end}章跨章审核存在{len(high)}项重大问题：" + high[0]["message"])
+        raise ArcBlocked(f"第{start}至{end}章跨章审核存在{len(high)}项重大问题：" + high[0]["message"], data)
     return data
