@@ -1,0 +1,203 @@
+"""记忆检索层：索引正文/档案/事件/伏笔，支持中文子串式检索与排序。"""
+from __future__ import annotations
+
+import re
+
+from .db import DB, now
+from .textutil import fts_query, index_tokens, query_tokens, truncate
+
+SEGMENT_SIZE = 520
+SEGMENT_OVERLAP = 60
+
+KIND_WEIGHT = {
+    "character": 1.15,
+    "world": 1.05,
+    "foreshadow": 1.0,
+    "event": 0.95,
+    "summary": 0.9,
+    "chapter": 0.85,
+    "idea": 0.9,
+}
+
+
+def split_segments(text: str, size: int = SEGMENT_SIZE, overlap: int = SEGMENT_OVERLAP) -> list[str]:
+    text = (text or "").strip()
+    if not text:
+        return []
+    paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+    segs: list[str] = []
+    buf = ""
+    for p in paras:
+        while len(p) > size:
+            if buf:
+                segs.append(buf)
+                buf = ""
+            segs.append(p[:size])
+            p = p[size - overlap:]
+        if len(buf) + len(p) + 2 <= size:
+            buf = (buf + "\n\n" + p).strip() if buf else p
+        else:
+            if buf:
+                segs.append(buf)
+            buf = p
+    if buf:
+        segs.append(buf)
+    return segs
+
+
+def index_chunk(db: DB, pid: int, kind: str, ref_id: int, label: str,
+                text: str, chapter_no: int = 0, split: bool = False) -> None:
+    """重建某条记忆的检索分块。"""
+    old = list(db.q("SELECT id FROM chunk WHERE project_id=? AND kind=? AND ref_id=?", (pid, kind, ref_id)))
+    for r in old:
+        db.ex("DELETE FROM chunk_fts WHERE rowid=?", (r["id"],))
+    db.ex("DELETE FROM chunk WHERE project_id=? AND kind=? AND ref_id=?", (pid, kind, ref_id))
+    if not (text or "").strip():
+        return
+    pieces = split_segments(text) if split else [text]
+    for i, piece in enumerate(pieces):
+        lbl = label if len(pieces) == 1 else f"{label} #{i + 1}"
+        cid = db.ex(
+            "INSERT INTO chunk(project_id, kind, ref_id, chapter_no, label, text, tokens) VALUES(?,?,?,?,?,?,?)",
+            (pid, kind, ref_id, chapter_no, lbl, piece, index_tokens(piece, 1600)))
+        db.ex("INSERT OR REPLACE INTO chunk_fts(rowid, tokens) VALUES(?,?)", (cid, index_tokens(piece, 1600)))
+
+
+def drop_chunk(db: DB, pid: int, kind: str, ref_id: int) -> None:
+    for r in list(db.q("SELECT id FROM chunk WHERE project_id=? AND kind=? AND ref_id=?", (pid, kind, ref_id))):
+        db.ex("DELETE FROM chunk_fts WHERE rowid=?", (r["id"],))
+    db.ex("DELETE FROM chunk WHERE project_id=? AND kind=? AND ref_id=?", (pid, kind, ref_id))
+
+
+def reindex_all(db: DB, pid: int) -> int:
+    for r in list(db.q("SELECT id FROM chunk WHERE project_id=?", (pid,))):
+        db.ex("DELETE FROM chunk_fts WHERE rowid=?", (r["id"],))
+    db.ex("DELETE FROM chunk WHERE project_id=?", (pid,))
+    n = 0
+    for r in db.q("SELECT * FROM chapter WHERE project_id=? AND text<>'' ORDER BY no", (pid,)):
+        index_chunk(db, pid, "chapter", r["id"], f"第{r['no']}章 {r['title']}",
+                    r["text"], r["no"], split=True)
+        n += 1
+        if r["summary"]:
+            index_chunk(db, pid, "summary", r["id"], f"第{r['no']}章摘要", r["summary"], r["no"])
+    for r in db.q("SELECT * FROM character WHERE project_id=?", (pid,)):
+        index_chunk(db, pid, "character", r["id"], f"人物·{r['name']}",
+                    _character_blob(r), r["last_chapter"] or 0)
+        n += 1
+    for r in db.q("SELECT * FROM world_entry WHERE project_id=?", (pid,)):
+        index_chunk(db, pid, "world", r["id"], f"设定·{r['name']}",
+                    f"{r['name']}（{r['category']}）{r['detail']}\n规则：{r['rules']}", r["first_chapter"] or 0)
+        n += 1
+    for r in db.q("SELECT * FROM timeline_event WHERE project_id=?", (pid,)):
+        index_chunk(db, pid, "event", r["id"], f"事件·{r['title']}",
+                    f"{r['story_time']} {r['title']} {r['detail']} 参与：{r['participants']}", r["chapter_no"])
+        n += 1
+    for r in db.q("SELECT * FROM foreshadow WHERE project_id=?", (pid,)):
+        index_chunk(db, pid, "foreshadow", r["id"], f"伏笔·{r['code']} {r['title']}",
+                    f"{r['title']}：{r['detail']} 线索：{r['clues']}", r["planted_chapter"])
+        n += 1
+    return n
+
+
+def _character_blob(r) -> str:
+    parts = [f"{r['name']}（{r['role'] or '人物'}）"]
+    if r["aliases"]:
+        parts.append(f"别名：{r['aliases']}")
+    for k, label in (("appearance", "外貌"), ("personality", "性格"), ("background", "来历"),
+                     ("goal", "目标"), ("secret", "秘密"), ("speech", "说话方式"), ("notes", "备注")):
+        if r[k]:
+            parts.append(f"{label}：{r[k]}")
+    return "｜".join(parts)
+
+
+def search(db: DB, pid: int, query: str, kinds: list[str] | None = None, k: int = 8,
+           before_chapter: int | None = None, exclude_labels: list[str] | None = None) -> list[dict]:
+    """检索历史记忆。中文用二元组切分后走 FTS5，再按覆盖率+重要性重排。"""
+    query = (query or "").strip()
+    if not query:
+        return []
+    match = fts_query(query, 24)
+    if not match:
+        return []
+    sql = ("SELECT c.*, bm25(chunk_fts) AS s FROM chunk_fts "
+           "JOIN chunk c ON c.id = chunk_fts.rowid WHERE chunk_fts MATCH ? AND c.project_id = ?")
+    args: list = [match, pid]
+    if kinds:
+        sql += " AND c.kind IN (%s)" % ",".join("?" * len(kinds))
+        args += kinds
+    if before_chapter:
+        sql += " AND (c.chapter_no = 0 OR c.chapter_no < ?)"
+        args.append(before_chapter)
+    sql += " ORDER BY s LIMIT 200"
+    rows = db.q(sql, args)
+    qtoks = set(query_tokens(query, 24))
+    scored = []
+    for i, r in enumerate(rows):
+        text = r["text"] or ""
+        cov = sum(1 for t in qtoks if t in text) / max(1, len(qtoks))
+        if cov <= 0:
+            continue
+        score = cov * 3.0 + KIND_WEIGHT.get(r["kind"], 0.8) + (1.0 - i / max(1, len(rows))) * 0.6
+        scored.append((score, r))
+    scored.sort(key=lambda x: (-x[0], x[1]["chapter_no"]))
+    out = []
+    dropped = set(exclude_labels or [])
+    for score, r in scored:
+        if r["label"] in dropped:
+            continue
+        out.append({
+            "kind": r["kind"], "ref_id": r["ref_id"], "chapter_no": r["chapter_no"],
+            "label": r["label"], "text": r["text"], "score": round(score, 3),
+        })
+        if len(out) >= k:
+            break
+    return out
+
+
+def search_simple(db: DB, pid: int, term: str, k: int = 10) -> list[dict]:
+    """兜底：直接子串匹配（应对单字/短查询）。"""
+    term = (term or "").strip()
+    if not term:
+        return []
+    rows = db.q(
+        "SELECT * FROM chunk WHERE project_id=? AND text LIKE ? ORDER BY chapter_no LIMIT ?",
+        (pid, f"%{term}%", k))
+    return [{"kind": r["kind"], "ref_id": r["ref_id"], "chapter_no": r["chapter_no"],
+             "label": r["label"], "text": r["text"], "score": 0.0} for r in rows]
+
+
+def find_character(db: DB, pid: int, name: str):
+    name = (name or "").strip()
+    if not name:
+        return None
+    row = db.one("SELECT * FROM character WHERE project_id=? AND name=?", (pid, name))
+    if row:
+        return row
+    for r in db.q("SELECT * FROM character WHERE project_id=?", (pid,)):
+        al = [a.strip() for a in (r["aliases"] or "").replace("，", ",").split(",") if a.strip()]
+        if name in al:
+            return r
+    # 姓氏+名字的包含关系（如“沈砚”vs“沈砚之”）
+    for r in db.q("SELECT * FROM character WHERE project_id=?", (pid,)):
+        if len(name) >= 2 and (name in r["name"] or r["name"] in name):
+            return r
+    return None
+
+
+def character_state_at(db: DB, cid: int, chapter_no: int):
+    row = db.one("SELECT * FROM character_state WHERE character_id=? AND chapter_no<=? "
+                 "ORDER BY chapter_no DESC LIMIT 1", (cid, chapter_no))
+    return row
+
+
+def render_hits(hits: list[dict], width: int = 260) -> str:
+    if not hits:
+        return "（无相关历史片段）"
+    lines = []
+    for h in hits:
+        head = f"[{h['kind']}] {h['label']}"
+        if h["chapter_no"]:
+            head += f"（第{h['chapter_no']}章）"
+        body = re.sub(r"\s+", " ", h["text"] or "")
+        lines.append(f"{head}\n{truncate(body, width)}")
+    return "\n".join(lines)

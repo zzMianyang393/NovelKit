@@ -1,0 +1,35 @@
+{
+  "min_cn_chars": 3000,
+  "max_cn_chars": 5200,
+  "length_hint": "3150-4400",
+  "protagonist": "主角名",
+  "persona_ooc_rules": [
+    {
+      "name": "主角名",
+      "desc": "主角人设系『权谋老狐狸·不当舔狗』，严禁圣母心软、卑微讨好或慌乱失态",
+      "pattern": "主角名.{0,8}(?:心软|于心不忍|方寸大乱|慌了神|不知所措|卑微)"
+    }
+  ],
+  "antagonist_names": ["反派甲", "反派乙"],
+  "spoiler_locks": {
+    "pattern": "后期才揭晓的设定A|后期才揭晓的设定B",
+    "until_chapter": 100
+  },
+  "compliance_hint": "删除涉未成年特征描写，相关角色须设定为成年人",
+  "sys_cliche_pattern": "本书想避免的老梗1|本书想避免的老梗2",
+  "tactic_groups": {
+    "留影取证套路": "留影石|留影珠|录影晶石",
+    "毒烟迷药套路": "毒烟|迷烟|软筋散|麻沸散"
+  },
+  "v1_reference_dir": "",
+  "strict_four_checks": false,
+  "metric_rules": {
+    "境界层数": {"monotonic": true, "max_step": 3}
+  },
+  "banned_words": ["示例违禁词1"],
+  "name_typos": {
+    "误写宗门名": "正确宗门名"
+  },
+  "tracked_items": ["示例一次性法宝"],
+  "rank_scale": ["炼气一层", "炼气二层", "炼气三层", "筑基初期", "筑基中期"]
+}
