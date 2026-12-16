@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 
+from . import expectations
+from .workflow import digest
 from .db import text_digest
 from .llm import OpenAICompat
 
@@ -137,12 +139,18 @@ def arc_review(db, pid, project, cfg, llm, end, candidate=None):
     if set(chapters) != set(range(start, end + 1)):
         raise StoryError(f"第{start}至{end}章正文不完整，不能跳过跨章审查")
     versions = {str(k): text_digest(v["title"] + "\n" + v["body"]) for k, v in sorted(chapters.items())}
+    use_ledger = enabled(cfg, llm, "expectation_ledger_v2")
+    state = expectations.ledger(db, pid, start) if use_ledger else {}
+    offered = expectations.active(state, end, limit=40)
     for row in _records(db, pid, "arc_review_v2"):
-        if row["versions"] == versions and not any(i["severity"] == "high" for i in row["issues"]):
+        if row["versions"] == versions and not any(i["severity"] == "high" for i in row["issues"]) and (not use_ledger or row.get("expectation_basis") == digest(state)):
             return row
     system = """独立审查连续章节整体质量，不因单章评分高而放行。评估核心卖点、主线进展、冲突变化、人物主动性、伏笔推进/兑现、读者期待与语言重复。
 区分必要蓄势与无效重复，只有明确重大问题才标high。返回JSON：versions（原样返回输入版本映射），summary（阶段变化），expectation（尚待兑现的读者期待），issues:[{severity,kind,message,fix,chapter,evidence}]。chapter为整数，evidence为该章逐字原文。没有问题返回空列表。不要伪造证据。"""
     payload = {"book": {k: project.get(k, "") for k in ("title", "genre", "premise")}, "versions": versions, "chapters": chapters}
+    if use_ledger:
+        payload.update(expectation_basis=digest(state), active_expectations=offered)
+        system += "\n" + expectations.INSTRUCTION
     data = llm.json(system, json.dumps(payload, ensure_ascii=False), task="arc_review")
     _fields(data, ("summary", "expectation"))
     if data.get("versions") != versions or not isinstance(data.get("issues"), list) or len(data["issues"]) > 30:
@@ -153,6 +161,11 @@ def arc_review(db, pid, project, cfg, llm, end, candidate=None):
         if type(ch) is not int or ch not in chapters or i["severity"] not in ("high", "mid", "low"):
             raise StoryError("跨章问题等级或章节无效")
         _quote(i, chapters[ch]["body"])
+    if use_ledger:
+        expectations.validate(data, state, {i["id"] for i in offered}, end, chapters)
+    else:
+        data.pop("expectation_basis", None)
+        data.pop("expectation_updates", None)
     _log(db, pid, "arc_review_v2", data)
     high = [i for i in data["issues"] if i["severity"] == "high"]
     if high:

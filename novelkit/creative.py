@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import agents, craft_memory, prompts, review, scorer, story_state, workflow
+from . import agents, craft_memory, expectations, learning, prompts, review, scorer, story_state, workflow
 from .db import text_digest
 from .llm import LLMError, OpenAICompat
 from .textutil import clean, word_count
@@ -127,9 +127,9 @@ def apply_edits(body, data):
     return body
 
 
-def repair(llm, ctx, design, body, blockers, stream, extra=""):
+def repair(llm, ctx, design, body, blockers, stream, extra="", force_chapter=False):
     local_kinds = {"名称", "错别字", "用词", "标点", "语病", "AI味", "出戏"}
-    local = all(i["kind"] in local_kinds and i.get("evidence") and body.count(i["evidence"]) == 1 for i in blockers)
+    local = not force_chapter and all(i["kind"] in local_kinds and i.get("evidence") and body.count(i["evidence"]) == 1 for i in blockers)
     instructions = json.dumps(blockers, ensure_ascii=False)
     if local:
         data = llm.json("只修复列出的局部问题。返回JSON {edits:[{before,after}]}；before必须是正文唯一逐字片段，after可为空。不要修改无关内容。",
@@ -170,6 +170,8 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
         use_state = story_state.enabled(cfg, llm, "story_state_v2")
         prior = story_state.context(db, pid, no, ctx.get("outline", {}), int(w.get("story_context_chars", 3000))) if use_state else {"events": [], "beliefs": []}
         extra += story_state.render(prior)
+        if story_state.enabled(cfg, llm, "expectation_ledger_v2"):
+            extra += expectations.render(db, pid, no, int(w.get("expectation_context_chars", 2400)))
         if resume and workflow.enabled(cfg, llm, "checkpoint_v2"):
             checkpoint = workflow.Checkpoint(db, pid, no, workflow.fingerprint(db, pid, no, title, ctx, cfg, llm, extra))
             state = checkpoint.load()
@@ -222,16 +224,20 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
                 raise CreativeError("语义验收未通过，已保留候选稿及报告，正式正文未保存")
             blockers = report["blockers"]
             design = state["design"]
+            repeated = learning.repeat_diagnosis(state["repaired_blockers"], blockers) if workflow.enabled(cfg, llm, "failure_reflection_v2") else []
+            reflection = "\n\n【重复失败：不要重复前次无效修法，重新检查原因】\n" + json.dumps(repeated, ensure_ascii=False) if repeated else ""
+            if repeated:
+                record("repeat_diagnosis", attempt=attempt, repeated=repeated)
             structural = {"剧情", "逻辑", "重复", "节奏", "连贯性", "追读意愿", "剧情停滞", "人物", "人物动机", "主线"}
             if workflow.enabled(cfg, llm, "creative_replan_v2") and any(i["kind"] in structural or i.get("source") == "arc" for i in blockers):
-                feedback = json.dumps({"failed_design": design, "blockers": blockers}, ensure_ascii=False)
+                feedback = json.dumps({"failed_design": design, "blockers": blockers, "repeated": repeated}, ensure_ascii=False)
                 design = plan(llm, ctx, extra + "\n\n【失败方案与证据：必须改变导致失败的情节选择】\n" + feedback)
                 if guidance(design) == guidance(state["design"]):
                     raise CreativeError("剧情重构没有产生新方案")
                 body = agents.write(llm, ctx, stream=stream, extra=extra + "\n\n【创作决策】\n" + guidance(design) + "\n\n【必须解决的问题】\n" + feedback)
                 scope = "replan"
             else:
-                body, scope = repair(llm, ctx, design, body, blockers, stream, extra)
+                body, scope = repair(llm, ctx, design, body, blockers, stream, extra + reflection, force_chapter=bool(repeated))
             persist("draft", design=design, body=body, attempt=attempt+1, repaired_blockers=state["repaired_blockers"] + blockers)
             record("repaired", attempt=attempt, scope=scope, text_hash=text_digest(body))
             record("draft", attempt=attempt+1, text_hash=text_digest(body), body=body)

@@ -85,7 +85,7 @@ class ExternalLLM(BaseLLM):
 
 def configure(cfg):
     writing = cfg.setdefault("writing", {})
-    for key in ("creative_v2", "checkpoint_v2", "story_state_v2", "arc_review_v2", "creative_replan_v2", "dynamic_outline_v2"):
+    for key in ("creative_v2", "checkpoint_v2", "story_state_v2", "arc_review_v2", "creative_replan_v2", "dynamic_outline_v2", "expectation_ledger_v2", "failure_reflection_v2"):
         writing.setdefault(key, True)
     if not writing["creative_v2"]:
         raise ValueError("外部V2代跑不能关闭 creative_v2")
