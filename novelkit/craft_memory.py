@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 from pathlib import Path
 
 from .config import active_slug, load_config, path_of
@@ -81,38 +80,10 @@ def list_cases(db, pid):
     return [dict(r, data=json.loads(r["payload"])) for r in db.q("SELECT * FROM craft_case WHERE project_id=? ORDER BY id", (pid,))]
 
 
-def _terms(text):
-    words = set(re.findall(r"[a-z0-9_]+", text.lower()))
-    for run in re.findall(r"[\u4e00-\u9fff]+", text):
-        words.update(run[i:i+2] for i in range(len(run)-1))
-    return words
-
-
 def retrieve(db, pid, no, query, limit=4, budget=2400):
-    """No unapproved, stale or future-chapter material. Rank by tag and task overlap."""
-    if not 0 <= limit <= 10 or not 0 <= budget <= 8000:
-        raise ValueError("创作知识检索预算无效")
-    approved = [r for r in list_cases(db, pid) if r["status"] == "approved" and r["chapter_no"] < no and _current(db, pid, r)]
-    profile = [r for r in approved if r["kind"] == "profile"]
-    q = _terms(query)
-    ranked = []
-    for r in approved:
-        if r["kind"] == "profile":
-            continue
-        d = r["data"]
-        score = 3 * sum(t.lower() in query.lower() for t in d["tags"]) + len(q & _terms(d["situation"] + " " + " ".join(d["tags"])))
-        if score:
-            ranked.append((score, r["id"], r))
-    chosen = []
-    used = 0
-    for r in profile[-1:] + [x[2] for x in sorted(ranked, reverse=True)[:limit]]:
-        # Keep complete records rather than truncating their rationale.
-        item = {"id": r["id"], "kind": r["kind"], **{k: v for k, v in r["data"].items() if k != "evidence"}}
-        size = len(json.dumps(item, ensure_ascii=False))
-        if used + size <= budget:
-            chosen.append(item)
-            used += size
-    return chosen
+    """Filter and rank first; validate only relevant source chapters."""
+    from .craft_search import retrieve as search
+    return search(db, pid, no, query, limit, budget)
 
 
 def render(items):

@@ -23,7 +23,7 @@ def chapter_basis(db, pid, no):
 
 def fingerprint(db, pid, no, title, ctx, cfg, llm, extra):
     chapters = chapter_basis(db, pid, no)
-    model = {k: getattr(llm, k, None) for k in ("name", "model", "extract_model", "temperature", "extract_temperature", "max_tokens", "base_url", "task_models", "json_mode", "stream_usage")}
+    model = {k: getattr(llm, k, None) for k in ("name", "model", "extract_model", "temperature", "extract_temperature", "max_tokens", "base_url", "task_models", "json_mode", "stream_usage", "route_signature")}
     return digest(["workflow-v1", chapters, no, title, ctx, cfg.get("writing", {}), model, extra])
 
 

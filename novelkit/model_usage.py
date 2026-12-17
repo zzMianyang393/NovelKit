@@ -28,13 +28,15 @@ def reported_usage(usage):
     return out or None
 
 
-def record(path, task, model, status, elapsed, usage):
+def record(path, task, model, status, elapsed, usage, *, provider=""):
     if path is None:
         return
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     entry = {"at": now(), "task": task, "model": model, "status": status,
              "seconds": round(elapsed, 3), "usage": reported_usage(usage)}
+    if provider:
+        entry["provider"] = provider
     # Single append; no prompt, response, URL, key or exception message is stored.
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -51,6 +53,10 @@ def summarize(path):
                 task, model, status = row["task"], row["model"], row["status"]
                 if not all(isinstance(v, str) for v in (task, model, status)):
                     raise ValueError("invalid group")
+                provider = row.get("provider", "")
+                if not isinstance(provider, str):
+                    raise ValueError("invalid provider")
+                model = f"{provider}:{model}" if provider else model
                 usage = reported_usage(row.get("usage"))
             except (TypeError, ValueError, KeyError):
                 out["bad_lines"] += 1

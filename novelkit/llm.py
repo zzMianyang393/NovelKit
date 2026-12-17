@@ -11,7 +11,7 @@ import urllib.request
 from typing import Any
 
 from .textutil import extract_json
-from . import model_usage
+from . import model_usage, provider_routes
 
 
 class LLMError(RuntimeError):
@@ -73,6 +73,7 @@ class OpenAICompat(BaseLLM):
         self.task_models = cfg.get("task_models", {})
         if not isinstance(self.task_models, dict) or any(not isinstance(k, str) or not isinstance(v, str) or not v.strip() for k, v in self.task_models.items()):
             raise ValueError("llm.task_models 必须为任务名到模型名的映射")
+        self.routes, self.route_signature = provider_routes.resolve(cfg)
         self.usage_log = None
         self.stream_usage = bool(cfg.get("stream_usage", False))
         self._last_usage = None
@@ -100,15 +101,16 @@ class OpenAICompat(BaseLLM):
         else:
             self.reported_tokens += total
 
-    def _post(self, payload: dict, stream: bool):
-        url = self.base_url + "/chat/completions"
+    def _post(self, payload: dict, stream: bool, route=None):
+        url = (route["base_url"] if route else self.base_url) + "/chat/completions"
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        key = route["api_key"] if route else self.api_key
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         try:
-            resp = urllib.request.urlopen(req, timeout=self.timeout)
+            resp = urllib.request.urlopen(req, timeout=route["timeout"] if route else self.timeout)
         except urllib.error.HTTPError as e:
             body = ""
             try:
@@ -130,16 +132,17 @@ class OpenAICompat(BaseLLM):
 
     def chat(self, messages, model=None, temperature=None, max_tokens=None,
              stream=False, json_mode=False, task="") -> str:
+        route = self.routes.get(task)
         payload = {
-            "model": self.task_models.get(task, model or self.model),
+            "model": route["model"] if route else self.task_models.get(task, model or self.model),
             "messages": messages,
             "temperature": self.temperature if temperature is None else temperature,
-            "max_tokens": max_tokens or self.max_tokens,
+            "max_tokens": max_tokens or (route["max_tokens"] if route else self.max_tokens),
             "stream": bool(stream),
         }
-        if json_mode and self.json_mode:
+        if json_mode and (route["json_mode"] if route else self.json_mode):
             payload["response_format"] = {"type": "json_object"}
-        if stream and self.stream_usage:
+        if stream and (route["stream_usage"] if route else self.stream_usage):
             payload["stream_options"] = {"include_usage": True}
         last = None
         for attempt in range(3):
@@ -149,7 +152,10 @@ class OpenAICompat(BaseLLM):
             self._last_usage = None
             status = "failed"
             try:
-                result = self._stream(payload) if stream else self._post(payload, False)
+                if route:
+                    result = self._stream(payload, route) if stream else self._post(payload, False, route)
+                else:
+                    result = self._stream(payload) if stream else self._post(payload, False)
                 status = "ok"
                 return result
             except LLMError as e:
@@ -167,13 +173,13 @@ class OpenAICompat(BaseLLM):
             finally:
                 self._account()
                 try:
-                    model_usage.record(self.usage_log, task, payload["model"], status, time.monotonic() - started, self._last_usage)
+                    model_usage.record(self.usage_log, task, payload["model"], status, time.monotonic() - started, self._last_usage, provider=route["alias"] if route else "")
                 except OSError as e:
                     _log(f"[模型统计] 无法写入本地调用记录：{type(e).__name__}")
         raise last or LLMError("未知错误")
 
-    def _stream(self, payload: dict) -> str:
-        resp = self._post(payload, True)
+    def _stream(self, payload: dict, route=None) -> str:
+        resp = self._post(payload, True, route) if route else self._post(payload, True)
         buf: list[str] = []
         printed = False
         with resp:
