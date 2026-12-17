@@ -54,6 +54,17 @@ class StudyClientTests(unittest.TestCase):
         with self.assertRaises(ValueError):s.submit('书','Hy4 Flash',rid,self.response(r))
         with self.assertRaises(ValueError):sc.submit(self.job,'Hy4 Flash',rid,self.response(r),2)
 
+    def test_declared_client_is_bound_and_separate_from_model_label(self):
+        workbuddy=sc.next_task(self.job,'Same model')
+        dot=sc.next_task(self.job,'Same model',client_name='Dot')
+        self.assertEqual(dot['request']['client'],'Dot')
+        self.assertNotEqual(workbuddy['request']['request_id'],dot['request']['request_id'])
+        with self.assertRaises(ValueError):
+            sc.submit(self.job,'Same model',dot['request']['request_id'],self.response(dot))
+        sc.submit(self.job,'Same model',dot['request']['request_id'],self.response(dot),client_name='Dot')
+        with sc.opened(self.job) as (db,_,_):
+            self.assertEqual(db.execute('SELECT author FROM study_candidate').fetchone()[0],'Dot/Same model (declared)')
+
     def test_scope_and_session_budget(self):
         s=sc.Session([self.job],every=2,max_tasks=1)
         with self.assertRaises(ValueError):s.next('其他书','Hy4 Flash')

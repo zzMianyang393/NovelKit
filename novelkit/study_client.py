@@ -27,7 +27,9 @@ def opened(job):
             yield db, m, text
 
 
-def request(db, m, text, model, every=4):
+def request(db, m, text, model, every=4, *, client_name="WorkBuddy"):
+    if client_name not in ("WorkBuddy","Dot","External"):
+        raise ValueError("未知研读客户端标签")
     model = ds.field(model, 100).strip()
     memory = study_memory.Memory(); history = []
     count, previous, cost = ds.prefix(db, m, text, memory=memory, history=history)
@@ -48,7 +50,7 @@ def request(db, m, text, model, every=4):
             task=context['task']; payload=context['request']['payload']; system=context['request']['system']
     else:
         return dict(status='complete', progress=progress)
-    r = dict(protocol=2, study_epoch=progress['study_epoch'], client='WorkBuddy', declared_model=model, task=task, system=system, payload=payload)
+    r = dict(protocol=2, study_epoch=progress['study_epoch'], client=client_name, declared_model=model, task=task, system=system, payload=payload)
     chars = len(system)+len(json.dumps(payload,ensure_ascii=False))
     if task == 'study_phase' and chars > 60000:
         raise ValueError('阶段请求超过60000字符')
@@ -67,17 +69,17 @@ class SingleReport:
         return self.report
 
 
-def next_task(job, model, every=4):
+def next_task(job, model, every=4, *, client_name="WorkBuddy"):
     with opened(job) as (db,m,text):
-        return request(db,m,text,model,every)
+        return request(db,m,text,model,every,client_name=client_name)
 
 
-def submit(job, model, request_id, report, every=4):
+def submit(job, model, request_id, report, every=4, *, client_name="WorkBuddy"):
     with opened(job) as (db,m,text):
-        r = request(db,m,text,model,every)
+        r = request(db,m,text,model,every,client_name=client_name)
         if r['status'] != 'waiting' or r['request']['request_id'] != request_id:
             raise ValueError('请求已过期或模型标签不匹配；重新获取任务，不重复入库')
-        req = r['request']; llm = SingleReport(req,report); evaluator = 'WorkBuddy/'+req['declared_model']+' (declared)'
+        req = r['request']; llm = SingleReport(req,report); evaluator = req['client']+'/'+req['declared_model']+' (declared)'
         if req['task'] in ('deep_study','study_quality_review','study_rebuild'):
             x=ds.next_unit(db,m,text,memory_v2=True)
             if req['task']=='study_rebuild' and report!={}:
@@ -103,7 +105,8 @@ def submit(job, model, request_id, report, every=4):
 
 class Session:
     """Bounded per-process MCP session; not a provider token/credit meter."""
-    def __init__(self, rows, every=4, max_tasks=12, max_chars=100000):
+    def __init__(self, rows, every=4, max_tasks=12, max_chars=100000, *, client_name="WorkBuddy"):
+        self.client_name=client_name
         self.rows = {j['work']:j for j in rows}; self.every=phase.window_size(every)
         self.max_tasks=ss.positive(max_tasks,'会话请求数',1000)
         self.max_chars=ss.positive(max_chars,'会话请求字符',10000000)
@@ -124,7 +127,7 @@ class Session:
         if len(self.issued)>=self.max_tasks or self.chars>=self.max_chars:
             # Permit fetching an already issued pending request without a new allocation.
             if book not in self.pending: return dict(status='paused_session_budget',session=self.budget())
-        r=next_task(job,model,self.every)
+        r=next_task(job,model,self.every,client_name=self.client_name)
         if r['status']!='waiting': return r
         rid=r['request']['request_id']
         if rid not in self.issued:
@@ -137,7 +140,7 @@ class Session:
     def submit(self, book, model, request_id, report):
         if self.pending.get(book)!=request_id or self.issued.get(request_id)!=book:
             raise ValueError('仅允许提交本会话已获取且尚未提交的请求')
-        r=submit(self.job(book),model,request_id,report,self.every)
+        r=submit(self.job(book),model,request_id,report,self.every,client_name=self.client_name)
         del self.pending[book];self.units+=r['new_units'];self.phases+=r['new_phases']
         return dict(r,session=self.budget())
 
@@ -183,7 +186,7 @@ def serve(session):
 
 def main(argv=None):
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('manifest',type=Path);ap.add_argument('--book',action='append',default=[]);ap.add_argument('--phase-every',type=int,default=4)
-    sub=ap.add_subparsers(dest='action',required=True)
+    ap.add_argument('--client', choices=('WorkBuddy','Dot','External'),default='WorkBuddy',help='真实操作客户端的声明标签，不认证模型');sub=ap.add_subparsers(dest='action',required=True)
     a=sub.add_parser('mcp');a.add_argument('--max-tasks',type=int,default=12);a.add_argument('--max-chars',type=int,default=100000)
     sub.add_parser('status')
     a=sub.add_parser('next');a.add_argument('--model',required=True)
@@ -191,13 +194,13 @@ def main(argv=None):
     args=ap.parse_args(argv)
     try:
         rows=ss.jobs(args.manifest,args.book);phase.window_size(args.phase_every)
-        if args.action=='mcp':serve(Session(rows,args.phase_every,args.max_tasks,args.max_chars));return 0
+        if args.action=='mcp':serve(Session(rows,args.phase_every,args.max_tasks,args.max_chars,client_name=args.client));return 0
         if args.action=='status':r=ss.execute(rows)
         else:
             if len(rows)!=1:raise ValueError('next/submit须指定一本作品')
-            if args.action=='next':r=next_task(rows[0],args.model,args.phase_every)
+            if args.action=='next':r=next_task(rows[0],args.model,args.phase_every,client_name=args.client)
             else:
-                reply=read_json(args.response);r=submit(rows[0],args.model,reply['request_id'],reply['report'],args.phase_every)
+                reply=read_json(args.response);r=submit(rows[0],args.model,reply['request_id'],reply['report'],args.phase_every,client_name=args.client)
         print(json.dumps(r,ensure_ascii=True));return 0
     except (ValueError,TypeError,KeyError,OSError,LLMError,sqlite3.Error) as e:
         print(json.dumps(dict(status='blocked',error=str(e)),ensure_ascii=True),file=sys.stderr if args.action=='mcp' else sys.stdout);return 1
