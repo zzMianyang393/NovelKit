@@ -61,7 +61,7 @@ def api_factory(cfg, attempts, tokens):
     return make
 
 
-def one(job, factory, evaluator, max_units, max_chars):
+def one(job, factory, evaluator, max_units, max_chars, phase_every=0):
     db = lock = llm = None
     initial = None
     result = dict(work=job['work'])
@@ -83,13 +83,29 @@ def one(job, factory, evaluator, max_units, max_chars):
         result.update(ds.progress(m, initial, cost))
         if factory is None:
             result['status'] = 'complete' if initial == len(m['units']) else 'ready'
-        elif initial == len(m['units']):
+        elif initial == len(m['units']) and not phase_every:
             result['status'] = 'complete'
         else:
             llm = factory(job, m)
             try:
-                result.update(ds.advance(db, m, text, llm, evaluator=evaluator,
-                    max_units=max_units, max_input_chars=max_chars, memory_v2=True))
+                if phase_every:
+                    from . import study_phase as phase
+                    history=[];ds.prefix(db,m,text,history=history)
+                    check=phase.advance(db,m,history,llm,evaluator,phase_every)
+                    result['phase']=check
+                    if check['due']:
+                        result['status']='paused_phase'
+                    elif initial == len(m['units']):
+                        result['status']='complete'
+                    else:
+                        cap=min(max_units,min(check['cursor']+phase_every,len(m['units']))-initial)
+                        result.update(ds.advance(db,m,text,llm,evaluator=evaluator,max_units=cap,max_input_chars=max_chars,memory_v2=True))
+                        history=[];ds.prefix(db,m,text,history=history)
+                        after=phase.advance(db,m,history,llm,evaluator,phase_every)
+                        after['new_phases']+=check['new_phases'];result['phase']=after
+                else:
+                    result.update(ds.advance(db, m, text, llm, evaluator=evaluator,
+                        max_units=max_units, max_input_chars=max_chars, memory_v2=True))
             except PendingExternal as e:
                 result.update(status='waiting', request=str(e.request), response=str(e.response))
             except BudgetError:

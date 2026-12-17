@@ -84,13 +84,16 @@ def scope_for(rows, evaluator):
     return digest(dict(evaluator=evaluator, jobs=[dict(work=j['work'], plan=read_json(j['plan'])['plan_id'], db=str(j['db'])) for j in rows]))
 
 
-def drive(rows, factory, *, evaluator, ledger=None, batch=20, rounds=100, chars=250000, retries=1, delay=2, emit=lambda x: None):
+def drive(rows, factory, *, evaluator, ledger=None, batch=20, rounds=100, chars=250000, retries=1, delay=2, emit=lambda x: None, phase_every=0):
     ss.positive(batch, '批次单元数', 1000)
     ss.positive(rounds, '最大轮次', 10000)
     ss.positive(chars, '每批输入字符预算', 200000000)
     if type(retries) is not int or not 0 <= retries <= 3 or not 0 <= delay <= 60:
         raise ValueError('重试参数无效')
-    active = list(rows); latest = {}; failures = {}; new_units = 0
+    if phase_every:
+        from .study_phase import window_size
+        window_size(phase_every)
+    active = list(rows); latest = {}; failures = {}; new_units = 0; new_phases = 0
     reason = 'round_limit'
     for turn in range(1, rounds+1):
         if not active:
@@ -99,10 +102,11 @@ def drive(rows, factory, *, evaluator, ledger=None, batch=20, rounds=100, chars=
         for j in active:
             if ledger and not ledger.status()['can_continue']:
                 reason = 'cumulative_budget'; break
-            r = ss.one(j, factory, evaluator, batch, chars)
+            r = ss.one(j, factory, evaluator, batch, chars, phase_every=phase_every) if phase_every else ss.one(j, factory, evaluator, batch, chars)
             name = j['work']; latest[name] = r; new_units += r.get('new_units', 0)
+            new_phases += r.get('phase',{}).get('new_phases',0)
             emit(dict(round=turn, **r))
-            if r['status'] == 'paused_budget' and r.get('new_units', 0) > 0:
+            if (r['status'] == 'paused_budget' and r.get('new_units', 0) > 0) or (r['status'] == 'paused_phase' and r.get('phase',{}).get('new_phases',0)>0):
                 remaining.append(j); failures[name] = 0
             elif r['status'] == 'blocked' and ledger and ledger.status()['can_continue'] and r.get('usage', {}).get('api_attempts', 0) and r.get('error_type') in ('LLMError', 'ValueError'):
                 failures[name] = failures.get(name, 0)+1
@@ -119,7 +123,7 @@ def drive(rows, factory, *, evaluator, ledger=None, batch=20, rounds=100, chars=
         states = {r['status'] for r in latest.values()}
         reason = ('blocked' if states & {'blocked', 'busy'} else 'waiting' if 'waiting' in states
                   else 'complete' if states == {'complete'} else 'paused_no_progress')
-    return dict(status=reason, books=list(latest.values()), new_units=new_units, budget=ledger.status() if ledger else None)
+    return dict(status=reason, books=list(latest.values()), new_units=new_units, new_phases=new_phases, budget=ledger.status() if ledger else None)
 
 
 def main(argv=None):
@@ -129,6 +133,7 @@ def main(argv=None):
     ap.add_argument('--ledger', type=Path); ap.add_argument('--max-api-attempts', type=int); ap.add_argument('--max-reported-tokens', type=int)
     ap.add_argument('--batch', type=int, default=20); ap.add_argument('--rounds', type=int, default=100)
     ap.add_argument('--max-input-chars', type=int, default=250000); ap.add_argument('--retries', type=int, default=1)
+    ap.add_argument('--phase-every', type=int, default=0, help='每2至12单元自动检查阶段；0关闭')
     args = ap.parse_args(argv)
     try:
         if bool(args.exchange) == args.api: raise ValueError('必须二选一：--api 或 --exchange')
@@ -146,7 +151,7 @@ def main(argv=None):
         else:
             if args.ledger or args.max_api_attempts is not None or args.max_reported_tokens is not None: raise ValueError('外部模式无法核算供应商用量')
             factory = lambda j,m: ExternalLLM(args.exchange,['deep_study',m['plan_id'],args.evaluator])
-        result = drive(rows,factory,evaluator=args.evaluator,ledger=ledger,batch=args.batch,rounds=args.rounds,chars=args.max_input_chars,retries=args.retries,
+        result = drive(rows,factory,evaluator=args.evaluator,ledger=ledger,batch=args.batch,rounds=args.rounds,chars=args.max_input_chars,retries=args.retries,phase_every=args.phase_every,
                        emit=lambda r: print(json.dumps({k:r[k] for k in ('round','work','status','completed_units','total_units') if k in r},ensure_ascii=False),file=sys.stderr,flush=True))
         print(json.dumps(result,ensure_ascii=False));statuses={x['status'] for x in result['books']}
         return 1 if 'blocked' in statuses or 'busy' in statuses else 75 if 'waiting' in statuses else 0
