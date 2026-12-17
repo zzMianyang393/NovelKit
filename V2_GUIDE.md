@@ -395,3 +395,17 @@ python -m novelkit.corpus_study sample data/index.json --opening 3 --strata 4 --
 python -m novelkit.corpus_study packets data/book.txt data/index.json data/plan.json --rights authorized_for_analysis --out data/packets
 
 再用已有 literary_study study / queue 接口研读各包。抽样选用未标记异常且在长度上限内的完整候选段，优先开篇，按物理文件顺序等分区间选中心附近样本，严格遵守字符预算；这些区间不是剧情阶段。超长、异常段或预算不足的候选不会强制截断或补齐。发包重新计算并核对索引、文件版本和抽样计划；保留每包来源定位。当前只提供抽样入口，不声称全文语义研读，不自动抽取长篇伏笔，不自动批准经验。实际实验用用户提供的私人TXT执行全文件索引、6个章节段研读；所有新增经验pending。原著、索引、研读材料、响应、数据库均不提交公开仓库。新增4项专项测试，本地228项回归通过。
+
+## 第二十一批前置：全文连续研读与真实覆盖率
+
+新增 novelkit.deep_study。以原始文件SHA-256、严格解码、归一化换行及字符偏移建立完整无重叠、无缺口的物理单元计划。中文/阿拉伯数字标题仅用于优先切分，不代表章号核验或剧情阶段。默认每单元最多10000字符（可配置1000至12000），包含序章、附言、异常编号等，既不丢弃也不自动修补原文。每本独立SQLite进度库，完成报告绑定原文、前一份报告摘要、任务提示词、逐字证据；按连续前缀校验后续跑。重复执行不重复累计已验证单元；损坏进度、原文变化、无效报告均阻断。记录evaluator为操作者声明，不认证模型身份；输入字符数为通过报告的请求字符数，不是Token或真实账单。每次run受新单元数和输入字符预算控制，外部桥接exit75时需提供真实模型响应。支持已有API适配器；默认Mock禁止用于正式研读。
+
+```
+python -m novelkit.deep_study prepare data/book.txt --work 书名 --author 作者 --rights authorized_for_analysis --out data/full-plan.json
+python -m novelkit.deep_study run data/book.txt data/full-plan.json --db data/study.db --evaluator ACTUAL_MODEL --max-units 20 --max-input-chars 250000
+python -m novelkit.deep_study status data/book.txt data/full-plan.json --db data/study.db
+```
+
+run可增加 --exchange data/study-exchange 使用真实外部响应，每次续跑保持原文、计划、数据库及evaluator不变。逐单元提交，API失败或进程停止不覆盖已完成记录。每轮验证已保存前缀，存在本地CPU开销；字符预算仅限制单次run拟执行的请求，不包含失败重试、供应商计费、输出或其他任务。API模式使用已有配置，请在本地设置API预算；不会从仓库获取密钥。报告中的前文摘要和开放问题只是连续性提示，目前不是完整跨章因果图或永久伏笔台账。覆盖率按归一化文件字符计算，包含非正文及异常段，不代表原著版本完整、章号准确或每个细节已充分理解。未通过研读不能计入覆盖；先前抽样不计入连续进度。计划及原文、数据库、交换记录均属私有数据，不提交公开仓库。
+
+本次实际为13部TXT生成连续计划，另1部严格解码失败未替换乱码；《逆天邪神》实际连续研读6个单元（序章至第12章，45915/7638655字符），由当前ChatGPT处理外部请求；其余仅建计划。报告观察尚未批准或进入创作。新增5项专项测试，本地233项回归通过。剧情阶段归纳、跨单元长期伏笔检索、经验验证及自动淘汰仍待开发。
