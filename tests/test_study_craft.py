@@ -15,8 +15,13 @@ LESSON=dict(situation='遗言与当下选择',weak='解释局外发生的旧事'
 
 
 class BridgeTests(unittest.TestCase):
-    setUp=fixtures.DeepStudyTests.setUp
-    tearDown=fixtures.DeepStudyTests.tearDown
+    def setUp(self):
+        fixtures.DeepStudyTests.setUp(self)
+        # unittest runs cleanup callbacks in reverse order. Register the temp
+        # directory first so Windows sees all SQLite handles closed before removal.
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(self.db.close)
+
     response=fixtures.DeepStudyTests.response
     model=fixtures.DeepStudyTests.model
 
