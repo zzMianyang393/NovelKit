@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import agents, craft_memory, creative_policy, expectations, learning, prompts, review, scene_engine, scorer, story_state, workflow
+from . import agents, craft_memory, creative_policy, expectations, learning, progress_review, prompts, review, scene_engine, scorer, story_state, workflow
 from .db import text_digest
 from .llm import LLMError, OpenAICompat
 from .textutil import clean, word_count
@@ -245,6 +245,11 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
                     persist("assessed", report=report)
                     record("arc_rejected", attempt=attempt, report=e.report)
             if not report["blockers"]:
+                if w.get("progress_review_v2", False) and "progress_review" not in report:
+                    diagnostic = progress_review.audit(db, pid, no, body, feedback_items, llm)
+                    report = dict(report, progress_review=diagnostic)
+                    persist("assessed", report=report)
+                    record("progress_review", attempt=attempt, text_hash=digest, report=diagnostic)
                 if use_state:
                     story_state.capture(db, pid, no, body, prior, llm)
                 craft_memory.propose_repairs(db, pid, no, body, state["repaired_blockers"], report["issues"])
