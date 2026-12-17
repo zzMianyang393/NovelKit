@@ -382,3 +382,16 @@ writing.reader_experience_v2 默认false。启用时通过原有双审和阶段�
 writing.selling_points_v2 是项目slug到列表的映射，例如 {"my-book":[{"id":"ability","promise":"利用遗声发现机会","limits":"不能读取未来"}]}。启用阅读体验后按作者声明追踪demonstrated/suggested/repeated/absent/uncertain；候选用途不修改人物或世界观。只读取最近十章已接受且当前正文、最近前文版本与卖点配置均匹配的报告，按独立字符预算selling_point_context_chars（默认1800）传回策划与正文。历史数据尚未自动回填；没有记录不代表没有展示。非阻断性诊断；不自动批准审美经验或验证学习因果效果。
 
 新增6项专项测试。远程回归及真实正文实验结果另行记录。
+
+## 第二十批补充：长篇TXT研读入口与可复现分层抽样
+
+新增 novelkit.corpus_study。仅本地读入有权分析的TXT，严格解码UTF-8/GB18030（也可显式指定编码），以原文件SHA-256、规范化换行后的字符偏移、行号、段号和段落正文摘要建立索引。识别数字章号及有限全角/带圈数字，保留原始标题和物理顺序。重复章号、相同正文、跳号、倒序、无标题、缩进标题、短正文和越界均标记；疑似误切还标记上一段。不猜补正文、不自动改号、合并或删除章节。统计包含作者附言等非正文，未实现所有格式的自动清洗；相同正文仅检测精确一致，不证明其余正文无缺失或近重复。
+
+示例：
+python -m novelkit.corpus_study index data/book.txt --work 书名 --author 作者 --expected-end 1952 --out data/index.json
+
+python -m novelkit.corpus_study sample data/index.json --opening 3 --strata 4 --budget 31000 --out data/plan.json
+
+python -m novelkit.corpus_study packets data/book.txt data/index.json data/plan.json --rights authorized_for_analysis --out data/packets
+
+再用已有 literary_study study / queue 接口研读各包。抽样选用未标记异常且在长度上限内的完整候选段，优先开篇，按物理文件顺序等分区间选中心附近样本，严格遵守字符预算；这些区间不是剧情阶段。超长、异常段或预算不足的候选不会强制截断或补齐。发包重新计算并核对索引、文件版本和抽样计划；保留每包来源定位。当前只提供抽样入口，不声称全文语义研读，不自动抽取长篇伏笔，不自动批准经验。实际实验用用户提供的私人TXT执行全文件索引、6个章节段研读；所有新增经验pending。原著、索引、研读材料、响应、数据库均不提交公开仓库。新增4项专项测试，本地228项回归通过。
