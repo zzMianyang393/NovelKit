@@ -1,3 +1,4 @@
+from study_fixtures import audit
 import json
 import unittest
 from unittest.mock import Mock
@@ -13,10 +14,10 @@ class MemoryTests(unittest.TestCase):
     def test_recall_old_prefix_and_resume(self):
         m=self.model();ds.advance(self.db,self.m,self.text,m,evaluator='test',max_units=2)
         ds.advance(self.db,self.m,self.text,m,evaluator='test',max_units=1,memory_v2=True)
-        p=json.loads(m.json.call_args.args[1]);self.assertTrue(p['memory'])
+        p=json.loads(m.json.call_args_list[-2].args[1]);self.assertTrue(p['memory'])
         self.assertTrue(all(x['unit']==1 for x in p['memory']))
         self.assertEqual(ds.prefix(self.db,self.m,self.text)[0],3)
-        self.db.execute('DELETE FROM recall_mode WHERE unit=3');self.db.commit()
+        self.db.execute('UPDATE study_candidate SET recall=0 WHERE unit=3');self.db.commit()
         with self.assertRaises(ValueError):ds.prefix(self.db,self.m,self.text)
 
     def test_recall_budget_and_no_future(self):

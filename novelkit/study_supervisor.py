@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from . import deep_study as ds
+from . import deep_study as ds, study_lifecycle as life
 from .config import load_config
 from .external import ExternalLLM, PendingExternal, read_json, write_json
 from .llm import BudgetError, LLMError, MockLLM, build_llm
@@ -80,7 +80,7 @@ def one(job, factory, evaluator, max_units, max_chars, phase_every=0):
             return dict(result, status='busy')
         db = ds.connect(job['db'], m)
         initial, _, cost = ds.prefix(db, m, text)
-        result.update(ds.progress(m, initial, cost))
+        result.update(ds.progress(m, initial, cost), **life.status(db))
         if factory is None:
             result['status'] = 'complete' if initial == len(m['units']) else 'ready'
         elif initial == len(m['units']) and not phase_every:
@@ -193,7 +193,7 @@ def main(argv=None):
             write_json(args.out, result)
         print(json.dumps(result, ensure_ascii=False))
         statuses = result['status_counts']
-        if 'blocked' in statuses or 'busy' in statuses:
+        if set(statuses)&{'blocked','blocked_review','busy'}:
             return 1
         return 75 if 'waiting' in statuses else 0
     except (ValueError, TypeError, KeyError, OSError, LLMError) as e:

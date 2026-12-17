@@ -106,7 +106,7 @@ def drive(rows, factory, *, evaluator, ledger=None, batch=20, rounds=100, chars=
             name = j['work']; latest[name] = r; new_units += r.get('new_units', 0)
             new_phases += r.get('phase',{}).get('new_phases',0)
             emit(dict(round=turn, **r))
-            if (r['status'] == 'paused_budget' and r.get('new_units', 0) > 0) or (r['status'] == 'paused_phase' and r.get('phase',{}).get('new_phases',0)>0):
+            if (r['status'] == 'paused_budget' and (r.get('new_units', 0) > 0 or r.get('new_candidates',0)>0)) or (r['status'] == 'paused_phase' and r.get('phase',{}).get('new_phases',0)>0):
                 remaining.append(j); failures[name] = 0
             elif r['status'] == 'blocked' and ledger and ledger.status()['can_continue'] and r.get('usage', {}).get('api_attempts', 0) and r.get('error_type') in ('LLMError', 'ValueError'):
                 failures[name] = failures.get(name, 0)+1
@@ -121,7 +121,7 @@ def drive(rows, factory, *, evaluator, ledger=None, batch=20, rounds=100, chars=
         reason = 'cumulative_budget'
     elif reason == 'finished_or_blocked':
         states = {r['status'] for r in latest.values()}
-        reason = ('blocked' if states & {'blocked', 'busy'} else 'waiting' if 'waiting' in states
+        reason = ('blocked' if states & {'blocked', 'blocked_review', 'busy'} else 'waiting' if 'waiting' in states
                   else 'complete' if states == {'complete'} else 'paused_no_progress')
     return dict(status=reason, books=list(latest.values()), new_units=new_units, new_phases=new_phases, budget=ledger.status() if ledger else None)
 

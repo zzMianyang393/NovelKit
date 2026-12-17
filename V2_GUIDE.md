@@ -471,3 +471,19 @@ python -m novelkit.study_client D:/NovelKitStudy/study_data/jobs.json --book 逆
 使用示例 stdio MCP 配置，将清单及 PYTHONPATH 改成真实绝对路径，授权所选书；如已有连接器，合并单个服务器配置而非覆盖整个配置。三个工具 study_status、study_next(book,model)、study_submit(book,model,request_id,report)；每次只生成下一份原文或到期阶段请求，不预先批量生成有依赖的报告。报告须来自实际模型，校验原文、模型声明、版本、证据、顺序后提交。已入库可无损更换研读模型；重复及过期请求拒绝。不要同时用旧deep_study CLI写同一书。MCP会话默认最多12个不同请求、100000逻辑输入字符（含阶段归纳），可配置；只是进程内预算，进程重启后重置，不是客户端真实Token或积分限额。每次研读任务仍最多10000原文字符，多单元在同一客户端会话连续处理，并非一次模型调用处理10万字符。遇到截断使用CLI文件交换。
 
 CLI fallback：next输出完整请求；根据request.system和request.payload实际研读，把 {"request_id":"...","report":{...}} 写入私有JSON文件，再执行同一清单/作品下 submit --model "Hy4 Flash" --response 文件。继续取下一请求。CLI每次单独运行，无跨调用会话预算。阶段间隔默认4，与现有数据库保持一致。未完成、被拒绝或预算暂停不能虚报覆盖。真实模型Token、费用、客户端长任务兼容性及文学质量仍需在用户WorkBuddy环境验证；本轮只完成本地stdio握手与工具调用测试、结构化验收和真实14书数据库下一请求定位，不新增已读单元。本地256项回归通过。
+
+## 研读质量门与历史错误恢复（P0）
+
+以下流程取代上一节的“结构校验即入库”，CLI `status`/`next`/`submit` 和 stdio MCP 工具名不变。
+
+- `deep_study` 提交后是 `candidate_saved`，`new_units=0`。候选不会推进覆盖、供历史记忆检索或作为正式创作经验。
+- 下一任务 `study_quality_review` 应在单独审核上下文阅读当前原文与候选。事实审动作、主体、因果、推断和原文切点；创作审机制、迁移、反事实和适用范围。审核 JSON 的 `report.request_id` 取 `request.payload.request_id`，提交外层仍使用 `request.request_id`。只在两轴通过时增加单元；阶段通过的 `new_phases` 单列。
+- `study_rebuild` 提交空对象 `{}`；不需模型重新研读，只让保留旧稿作为当前依赖下的候选，随后仍须用原文审核。复核不通过才进入新生成；新的尝试会收到审核指出的修改项。
+- `legacy_unreviewed_units` 旧版覆盖与 `formally_reviewed_units` 分列；`rebuild_queue_units` 记录待恢复单元。发现历史错误先备份并使用新版客户端：
+
+```sh
+python -m novelkit.deep_study history private/work.txt private/plan.json --db private/study.db --unit 14
+python -m novelkit.deep_study quarantine private/work.txt private/plan.json --db private/study.db --unit 14 --reason '记录具体、可核查的不一致'
+```
+
+隔离不删除原报告、拒稿或审核历史；从最早错误向后保守移出有效投影，含受影响的阶段状态及归纳。继续用同一清单与计划复建，无须重读无关作品。不要混用旧客户端、直接改 SQLite 或提交私有输出。额外复核名单仅是抽查提示；CLI/MCP 工程测试不等于真实 WorkBuddy、跨模型或人工盲评。见 [持续维护台账](docs/novelkit-maintenance.md)。

@@ -1,3 +1,4 @@
+from study_fixtures import audit
 import json
 from contextlib import closing
 from pathlib import Path
@@ -29,6 +30,7 @@ class SupervisorTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def answer(self,p):
+        if 'factual_targets' in p:return audit(p)
         return dict(basis=p['basis'],kind='fiction',summary='人物选择',function='选择',observations=[dict(dimension='character',observation='承担代价',conditions='有选择',limitation='仅局部',evidence='人物选择并承担代价')],open_questions=[])
 
     def model(self,job,plan):
@@ -53,11 +55,12 @@ class SupervisorTests(unittest.TestCase):
 
     def test_external_requests_and_resume(self):
         factory=lambda j,m:ExternalLLM(self.root/'exchange',['deep_study',m['plan_id'],'real'])
-        r=ss.execute(self.jobs,factory,evaluator='real',max_units=1,workers=2)
-        self.assertEqual(r['status_counts'],{'waiting':2});self.assertEqual(r['new_units'],0)
-        for x in r['books']:
-            req=json.loads(Path(x['request']).read_text(encoding='utf-8'))
-            write_json(Path(x['response']),dict(request_id=req['request_id'],content=self.answer(json.loads(req['messages'][-1]['content']))))
+        for task in ('deep_study','study_quality_review'):
+            r=ss.execute(self.jobs,factory,evaluator='real',max_units=1,workers=2)
+            self.assertEqual(r['status_counts'],{'waiting':2});self.assertEqual(r['new_units'],0)
+            for x in r['books']:
+                req=json.loads(Path(x['request']).read_text(encoding='utf-8'))
+                write_json(Path(x['response']),dict(request_id=req['request_id'],content=self.answer(json.loads(req['messages'][-1]['content']))))
         self.assertEqual(ss.execute(self.jobs,factory,evaluator='real',max_units=1,workers=2)['new_units'],2)
 
     def test_duplicate_paths_and_selection(self):

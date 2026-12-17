@@ -96,6 +96,8 @@ def validate_synthesis(r,p):
 def synthesize(db,m,history,start,end,llm,evaluator):
     from .deep_study import field
     if isinstance(llm,MockLLM):raise ValueError("正式阶段归纳不使用Mock模型")
+    from . import study_lifecycle as life
+    life.assert_history(db,history)
     evaluator=field(evaluator,150);p=synth_payload(m,history,start,end)
     with db:
         db.execute("CREATE TABLE IF NOT EXISTS synthesis (basis TEXT PRIMARY KEY, start_unit INTEGER, end_unit INTEGER, evaluator TEXT, report TEXT, report_id TEXT)")
@@ -106,7 +108,8 @@ def synthesize(db,m,history,start,end,llm,evaluator):
         return r
     if isinstance(llm,ExternalLLM):llm.chapter=end
     r=validate_synthesis(llm.json(SYNTH_SYSTEM,json.dumps(p,ensure_ascii=False),task="study_synthesis",retries=0),p)
-    with db:
+    with life.atomic(db):
+        life.assert_history(db,history)
         db.execute("INSERT INTO synthesis VALUES(?,?,?,?,?,?)",(p["basis"],start,end,evaluator,json.dumps(r,ensure_ascii=False),digest(r)))
     return r
 

@@ -1,3 +1,4 @@
+from study_fixtures import audit
 import json
 import unittest
 from unittest.mock import Mock
@@ -59,6 +60,7 @@ class PhaseTests(unittest.TestCase):
             def reply(s,u,**kw):
                 tasks.append(kw['task']);p=json.loads(u)
                 if kw['task']=='study_phase':return self.answer(p)
+                if kw['task']=='study_quality_review':return audit(p)
                 return self.response(p)
             llm.json.side_effect=reply;return llm
         r=campaign.drive([job],factory,evaluator='test',phase_every=2,rounds=2,batch=1,delay=0)

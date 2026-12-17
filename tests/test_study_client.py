@@ -1,3 +1,4 @@
+from study_fixtures import audit
 import json
 import subprocess
 import sys
@@ -21,6 +22,7 @@ class StudyClientTests(unittest.TestCase):
 
     def response(self,r):
         p=r['request']['payload']
+        if r['request']['task']=='study_quality_review':return audit(p)
         if r['request']['task']=='study_phase':return dict(basis=p['basis'],boundary='open',summary='情节未闭合',updates=[])
         return dict(basis=p['basis'],kind='fiction',summary='人物行为',function='呈现选择',observations=[dict(dimension='character',observation='承担后果',conditions='存在选择',limitation='仅局部',evidence='人物决定承担代价')],open_questions=[])
 
@@ -29,22 +31,24 @@ class StudyClientTests(unittest.TestCase):
 
     def test_model_switch_and_phase_without_changing_writing(self):
         session=sc.Session([self.job],every=2)
-        self.assertEqual(self.commit(session,'Hy4 Flash')['new_units'],1)
-        self.assertEqual(self.commit(session,'DeepSeek')['new_units'],1)
+        self.assertEqual(self.commit(session,'Hy4 Flash')['status'],'candidate_saved')
+        self.assertEqual(self.commit(session,'WorkBuddy-Synthetic-Reviewer')['new_units'],1)
+        self.assertEqual(self.commit(session,'DeepSeek')['new_units'],0)
+        self.assertEqual(self.commit(session,'Independent-Synthetic-Reviewer')['new_units'],1)
         self.assertEqual(self.commit(session,'GLM')['new_phases'],1)
         self.assertEqual(session.status()['completed_units'],2)
         self.assertEqual(session.next('书','Hy4 Flash')['request']['payload']['unit']['unit'],3)
         import sqlite3
         from contextlib import closing
         with closing(sqlite3.connect(self.job['db'])) as db:
-            self.assertEqual([x[0] for x in db.execute('SELECT evaluator FROM study ORDER BY unit')],['WorkBuddy/Hy4 Flash (declared)','WorkBuddy/DeepSeek (declared)'])
+            self.assertEqual([x[0] for x in db.execute('SELECT author FROM study_candidate ORDER BY unit')],['WorkBuddy/Hy4 Flash (declared)','WorkBuddy/DeepSeek (declared)'])
 
     def test_invalid_evidence_wrong_model_and_stale_request(self):
         s=sc.Session([self.job],every=2);r=s.next('书','Hy4 Flash');rid=r['request']['request_id'];bad=self.response(r);bad['observations'][0]['evidence']='不存在的原文'
         with self.assertRaises(ValueError):s.submit('书','Hy4 Flash',rid,bad)
         with self.assertRaises(ValueError):s.submit('书','Other',rid,self.response(r))
         self.assertEqual(s.status()['completed_units'],0)
-        self.assertEqual(s.submit('书','Hy4 Flash',rid,self.response(r))['new_units'],1)
+        self.assertEqual(s.submit('书','Hy4 Flash',rid,self.response(r))['new_units'],0)
         with self.assertRaises(ValueError):s.submit('书','Hy4 Flash',rid,self.response(r))
         with self.assertRaises(ValueError):sc.submit(self.job,'Hy4 Flash',rid,self.response(r),2)
 

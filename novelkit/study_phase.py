@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from . import deep_study as ds
+from . import deep_study as ds, study_lifecycle as life
 from .external import ExternalLLM
 from .llm import MockLLM
 from .workflow import digest
@@ -85,7 +85,7 @@ def initialize(db,every):
 
 
 def replay(db,m,history,every):
-    initialize(db,every);state={};cursor=0
+    initialize(db,every);life.assert_history(db,history);state={};cursor=0
     for end,start,raw,h,evaluator in db.execute('SELECT end_unit,start_unit,report,report_id,evaluator FROM phase_review ORDER BY end_unit'):
         if start!=cursor+1 or end!=min(cursor+every,len(m['units'])) or end>len(history):
             raise ValueError('阶段检查记录缺口或越界')
@@ -104,7 +104,8 @@ def advance(db,m,history,llm,evaluator,every=4):
     if len(SYSTEM)+len(user)>60000: raise ValueError('阶段报告输入超过60000字符')
     if isinstance(llm,ExternalLLM): llm.chapter=end
     r=validate(llm.json(SYSTEM,user,task='study_phase',retries=0),p,state)
-    with db:
+    with life.atomic(db):
+        life.assert_history(db,history)
         db.execute('INSERT INTO phase_review VALUES(?,?,?,?,?)',(end,cursor+1,json.dumps(r,ensure_ascii=False),digest(r),evaluator))
     apply(state,r,end)
     return dict(cursor=end,new_phases=1,clues=len(state),due=end<len(m['units']) and min(end+every,len(m['units']))<=len(history),boundary=r['boundary'])
