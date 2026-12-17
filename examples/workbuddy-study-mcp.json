@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "novelkit-study": {
+      "type": "stdio",
+      "command": "python",
+      "args": ["-m", "novelkit.study_client", "D:/NovelKitStudy/study_data/jobs.json", "--book", "逆天邪神", "--book", "凡人修仙传", "mcp", "--max-tasks", "12", "--max-chars", "100000"],
+      "env": {"PYTHONPATH": "D:/NovelKit", "PYTHONUTF8": "1"}
+    }
+  }
+}

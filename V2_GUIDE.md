@@ -456,3 +456,18 @@ python -m novelkit.study_campaign private/jobs.json --book 逆天邪神 --book �
 study_campaign 新增 --phase-every 4（默认0关闭，允许2至12）。同一研读库首次启用后绑定检查间隔，不允许静默改变。每次到达检查点，基于已验证的连续报告调用study_phase；检查点不是天然剧情阶段，模型可以判定open/closed/uncertain。已有阅读进度先补齐到期阶段，再读新单元；全部阶段完成后续读，不重复计入阅读覆盖。阶段报告最多更新6条候选疑问/承诺，维护open/progressed/resolved状态，保留最初证据与最新证据的观察编号。更新证据必须来自当前窗口的非附言观察，不能引用未研读内容；旧证据与最新证据可回查。每次提供最多16条未解决线索，超出轮换提供，未提供线索仍留在数据库。报告、版本与状态前缀均校验；阶段额外输入最多60000字符，与原文读取字符预算分别控制；所有真实API调用仍计入campaign累计预算。阶段语义判断是模型候选解释，不是已证实的事实，不能保证找到全部伏笔、同义线索去重或准确兑现。报告不自动进入写作知识库。
 
 使用此前的研读计划和数据库，在原命令追加 --phase-every 4。外部桥接遇到study_phase请求时须按实际材料提供响应，再运行相同命令。首轮实际处理《逆天邪神》1至4、5至8、9至12单元及《凡人修仙传》1至4单元共4份阶段报告，10条候选线索，其中4条progressed、6条open，均未标记resolved。没有新增原文阅读覆盖；两本累计133547字符。新增4项专项测试，本地252项回归通过。仍无付费API实测，长篇大规模语义研读须由使用者配置模型并在本地运行。自动阶段归纳只是基础功能，原创验证、经验晋级和淘汰机制尚未完成。
+
+## WorkBuddy 专用原著研读端（不绑定创作端）
+
+新增 novelkit.study_client、skills/novelkit-study/SKILL.md 及 examples/workbuddy-study-mcp.json。WorkBuddy 仅承担原著研读与阶段归纳，原有 novel-studio、creative、写作模型配置及正式小说数据库均不改动。模型可在客户端实际手动切换；每条报告记录操作者声明的 WorkBuddy 模型标签，不认证模型身份、不调用客户端私有API、不将订阅转接为API。复用既有研读计划和数据库，候选研读观察不自动批准为写作经验。
+
+先在仓库根目录运行（路径按实际修改）：
+
+```powershell
+python -m novelkit.study_client D:/NovelKitStudy/study_data/jobs.json status
+python -m novelkit.study_client D:/NovelKitStudy/study_data/jobs.json --book 逆天邪神 next --model "Hy4 Flash"
+```
+
+使用示例 stdio MCP 配置，将清单及 PYTHONPATH 改成真实绝对路径，授权所选书；如已有连接器，合并单个服务器配置而非覆盖整个配置。三个工具 study_status、study_next(book,model)、study_submit(book,model,request_id,report)；每次只生成下一份原文或到期阶段请求，不预先批量生成有依赖的报告。报告须来自实际模型，校验原文、模型声明、版本、证据、顺序后提交。已入库可无损更换研读模型；重复及过期请求拒绝。不要同时用旧deep_study CLI写同一书。MCP会话默认最多12个不同请求、100000逻辑输入字符（含阶段归纳），可配置；只是进程内预算，进程重启后重置，不是客户端真实Token或积分限额。每次研读任务仍最多10000原文字符，多单元在同一客户端会话连续处理，并非一次模型调用处理10万字符。遇到截断使用CLI文件交换。
+
+CLI fallback：next输出完整请求；根据request.system和request.payload实际研读，把 {"request_id":"...","report":{...}} 写入私有JSON文件，再执行同一清单/作品下 submit --model "Hy4 Flash" --response 文件。继续取下一请求。CLI每次单独运行，无跨调用会话预算。阶段间隔默认4，与现有数据库保持一致。未完成、被拒绝或预算暂停不能虚报覆盖。真实模型Token、费用、客户端长任务兼容性及文学质量仍需在用户WorkBuddy环境验证；本轮只完成本地stdio握手与工具调用测试、结构化验收和真实14书数据库下一请求定位，不新增已读单元。本地256项回归通过。
