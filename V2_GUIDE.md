@@ -487,3 +487,14 @@ python -m novelkit.deep_study quarantine private/work.txt private/plan.json --db
 ```
 
 隔离不删除原报告、拒稿或审核历史；从最早错误向后保守移出有效投影，含受影响的阶段状态及归纳。继续用同一清单与计划复建，无须重读无关作品。不要混用旧客户端、直接改 SQLite 或提交私有输出。额外复核名单仅是抽查提示；CLI/MCP 工程测试不等于真实 WorkBuddy、跨模型或人工盲评。见 [持续维护台账](docs/novelkit-maintenance.md)。
+
+### 按风险抽查和对照复核
+
+```sh
+python -m novelkit.study_reaudit private/work.txt private/plan.json --db private/study.db shortlist --sample-rate 5 --limit 3
+python -m novelkit.study_reaudit private/work.txt private/plan.json --db private/study.db next --unit 14 --model '审核模型标签'
+python -m novelkit.study_reaudit private/work.txt private/plan.json --db private/study.db submit --unit 14 --model '审核模型标签' --response private/extra-review.json
+python -m novelkit.study_reaudit private/work.txt private/plan.json --db private/study.db compare --unit 14
+```
+
+在风险单元（分类含混、观察重复使用同一证据）中优先抽查，再补固定哈希抽样；原稿不改时重跑选样一致。默认每次最多列三项，已审活跃版本默认不重复排入，但可指定另一个真实模型标签对同一版本追加审核。没有外部自动调用：收到任务后，在实际选择的客户端从原文核验；输出同 P0 双轴审核，并复制内层和外层各自的 request_id。对照按版本展示结论、各事实项和创作项分歧，不把模型标签当认证或准确率。默认只存对照结果；维护者确定处置后可用原隔离命令，或在提交上显式加 `--quarantine-on-revise`，拒绝和隔离在同一事务提交。不要把这些私有审核文件提交 GitHub。
