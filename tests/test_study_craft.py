@@ -89,6 +89,17 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(cm.list_cases(db,pid)[0]['status'],'retired')
         self.assertEqual(cm.retrieve(db,pid,1,'人物选择'),[])
 
+    def test_relink_only_version_identical_private_db(self):
+        import sqlite3
+        db,pid,cid=self.active_case()
+        wrong=self.root/'wrong.db'
+        with closing(sqlite3.connect(wrong)) as empty:empty.execute('CREATE TABLE wrong(id INT)')
+        with self.assertRaises(ValueError):bridge.relink(db,pid,cid,wrong)
+        path=self.root/'moved.db'
+        with closing(sqlite3.connect(path)) as copy:self.db.backup(copy)
+        self.assertEqual(bridge.relink(db,pid,cid,path)['status'],'relinked')
+        self.assertTrue(bridge.source_live(bridge.link(db,pid,cid)))
+
     def test_blind_rejects_null_treatment_and_reused_paths(self):
         db,pid,cid=self.active_case()
         a,b=self.root/'a.db',self.root/'b.db'

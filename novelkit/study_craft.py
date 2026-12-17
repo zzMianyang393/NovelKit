@@ -78,6 +78,22 @@ def proposed_case(db,pid,filename,plan_path,study_path,unit,observation,data):
         return dict(case_id=cid,version_id=key,status='pending')
 
 
+
+def relink(db,pid,cid,new_path):
+    """Replace only a moved, version-identical private study database path."""
+    with db.transaction():
+        row=link(db,pid,cid)
+        target=Path(new_path).resolve()
+        if not row or not target.is_file() or target==Path(db.path).resolve():
+            raise ValueError('需要原经验及可访问的独立研读库')
+        proposed=dict(row,study_db=str(target))
+        if not source_live(proposed):
+            raise ValueError('原报告版本、研读计划或有效状态不同，不能重绑')
+        db.ex("UPDATE study_craft_link SET study_db=? WHERE project_id=? AND case_id=?",
+              (str(target),pid,cid))
+        return dict(case_id=cid,version_id=row['version_id'],status='relinked')
+
+
 def trial_copies(db,pid,cid,control,treatment):
     row=link(db,pid,cid)
     case=db.one('SELECT status FROM craft_case WHERE project_id=? AND id=?',(pid,cid))
@@ -197,6 +213,7 @@ def main(argv=None):
         if cmd=='blind':
             a.add_argument('--start',type=int,required=True);a.add_argument('--end',type=int,required=True)
             a.add_argument('--out',type=Path,required=True)
+    a=sub.add_parser('relink');a.add_argument('--case',type=int,required=True);a.add_argument('--study-db',type=Path,required=True)
     a=sub.add_parser('record');a.add_argument('--out',type=Path,required=True)
     a.add_argument('--rating',action='append',type=Path,required=True)
     a=p.parse_args(argv)
@@ -207,6 +224,7 @@ def main(argv=None):
             if not project:raise ValueError('找不到写作项目')
             pid=project['id']
             if a.cmd=='propose':r=proposed_case(db,pid,a.file,a.plan,a.study_db,a.unit,a.observation,read_json(a.lesson))
+            elif a.cmd=='relink':r=relink(db,pid,a.case,a.study_db)
             elif a.cmd=='copies':r=trial_copies(db,pid,a.case,a.control,a.treatment)
             elif a.cmd=='blind':r=dict(blind=str(prepare_blind(db,pid,a.case,a.control,a.treatment,a.project,a.start,a.end,a.out)))
             else:r=record(db,pid,a.out,a.rating)
