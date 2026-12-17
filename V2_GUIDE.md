@@ -357,3 +357,20 @@ queue把经过版本及结构校验的报告写入现有craft_case待批准队�
 示例：python -m novelkit.literary_study prepare --work 作品 --author 作者 --kind criticism_note --origin https://example.org/article --locator 评论 --rights original_research_note --file data/note.txt --out data/source.json
 然后 python -m novelkit.literary_study study data/source.json --out data/study.json --exchange data/study-exchange
 最后 python -m novelkit.literary_study queue data/source.json data/study.json --project YOUR_SLUG
+
+## 第十九批：真实候选稿成对偏好学习与审美记忆
+
+新增 novelkit.preference_learning 和 novelkit.aesthetic_memory。prepare接收同一目标的两份实际候选正文及共同上下文，每篇100至24000字符；按内容摘要规范化顺序，绑定pair_id。learn运行两次preference_compare，互换A/B展示顺序，要求双方逐字证据、理由和A/B/tie/uncertain选择。仅在两次均偏好同一实际文本时，调用preference_distill，提炼一条含适用条件、例外、验证方式和双边证据的候选经验；否则记录inconclusive，不生成经验。比较材料、报告、模型声明、正文版本和选择均可追溯；模型标签由操作者声明，不等于身份认证。两次同模型判断不是两名独立评审，顺序一致也不证明偏好正确或手法具有因果效果。
+
+示例：
+python -m novelkit.preference_learning prepare --kind scene --context data/context.txt --first data/first.txt --second data/second.txt --out data/pair.json
+
+python -m novelkit.preference_learning learn data/pair.json --evaluator YOUR_ACTUAL_MODEL --exchange data/preference-exchange --out data/preference-report.json
+
+python -m novelkit.preference_learning queue data/pair.json data/preference-report.json --project YOUR_SLUG
+
+python -m novelkit.preference_learning list --project YOUR_SLUG
+
+支持API或--exchange外部模型桥接（exit75）。外部模式通过确定性请求响应复用已完成比较；API模式目前没有额外子步骤检查点。queue重新校验完整报告，将比较结果及原文证据写入项目run_log的aesthetic_preference_v2记录，有一致偏好时加入现有craft_case待批准队列；同pair_id的同一报告幂等，禁止覆盖不同报告冒充更多支持；改变共同上下文会产生不同pair_id，仍不能将它当作独立样本。原始pair/report及交换记录应保存在私有data目录。进入创作上下文的经验不包含双边原文引文，且需要现有craft_memory approve显式批准。当前不自动提升权重、不自动批准、不跨项目传播、不训练模型；真实独立模型多评委校准、经验效果验证与淘汰、自动抽取流水线候选及按需触发尚待开发。
+
+新增6项专项测试，本地218项完整回归通过。真实实验用第六章两份候选正文及两段试写，共四次顺序交换比较和两次经验提取；同一ChatGPT两次均偏好同一文本，产生两条暂定经验。与此前十条文学研读经验共同保存在独立实验库中，均pending，未影响正式写作。实验内容不上传GitHub。
