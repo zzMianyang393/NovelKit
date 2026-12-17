@@ -154,7 +154,7 @@ def main(argv=None):
         result = drive(rows,factory,evaluator=args.evaluator,ledger=ledger,batch=args.batch,rounds=args.rounds,chars=args.max_input_chars,retries=args.retries,phase_every=args.phase_every,
                        emit=lambda r: print(json.dumps({k:r[k] for k in ('round','work','status','completed_units','total_units') if k in r},ensure_ascii=False),file=sys.stderr,flush=True))
         print(json.dumps(result,ensure_ascii=False));statuses={x['status'] for x in result['books']}
-        return 1 if 'blocked' in statuses or 'busy' in statuses else 75 if 'waiting' in statuses else 0
+        return 1 if statuses & {'blocked', 'blocked_review', 'busy'} else 75 if 'waiting' in statuses else 0
     except (LLMError, ValueError, TypeError, KeyError, OSError, sqlite3.Error) as e:
         print(json.dumps(dict(status='blocked',error_type=type(e).__name__),ensure_ascii=False));return 1
 

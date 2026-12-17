@@ -1,3 +1,6 @@
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,3 +63,23 @@ class CampaignTests(unittest.TestCase):
         with patch.object(sc.ss,'one',return_value=dict(work='甲',status='paused_budget',new_units=0)) as one:
             sc.drive([{'work':'甲'}],object(),evaluator='test',delay=0)
         self.assertEqual(one.call_count,1)
+
+    def test_api_cli_signals_review_block_as_error(self):
+        manifest=Path(self.tmp.name)/'jobs.json'
+        rows=[dict(work='甲', file=manifest.with_name('book.txt'),
+                   plan=manifest.with_name('plan.json'), db=manifest.with_name('study.db'))]
+        argv=[str(manifest), '--api', '--evaluator', 'test', '--ledger', str(self.path),
+              '--max-api-attempts', '3', '--max-reported-tokens', '100']
+        out=io.StringIO()
+        with patch.object(sc.ss, 'jobs', return_value=rows), \
+             patch.object(sc, 'scope_for', return_value='scope'), \
+             patch.object(sc, 'load_config', return_value={'llm': {
+                 'provider': 'openai-compatible', 'base_url': 'http://localhost:1', 'api_key': 'test'}}), \
+             patch.object(sc.ss, 'one', return_value=dict(work='甲', status='blocked_review')) as one, \
+             redirect_stdout(out), redirect_stderr(io.StringIO()):
+            self.assertEqual(sc.main(argv), 1)
+        one.assert_called_once()
+        payload=json.loads(out.getvalue())
+        self.assertEqual(payload['status'], 'blocked')
+        self.assertEqual(payload['books'][0]['status'], 'blocked_review')
+        self.assertEqual(payload['new_units'], 0)
