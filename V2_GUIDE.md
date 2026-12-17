@@ -213,3 +213,20 @@ python -m novelkit.revision_batch --project YOUR_SLUG review data/repair-12-14.j
 另修复作品清理遗漏craft_case、creative_checkpoint两张新版表的问题，沿用原有显式清理入口，不新增自动删除机制。
 
 第九批新增7项测试通过；原上传V1副本加这些测试共71项通过。由于当前环境无法直接克隆仓库，未重新执行完整最新V2回归套件。新文件与本地测试版Git Blob一致；真实历史修订、外部客户端代跑及跨服务商路由尚未验证。
+
+## 第十批：隔离式历史派生记忆重建
+
+旧库中人物静态档案、世界设定和关系部分字段缺少逐章来源，不能通过局部删除准确恢复。因此新增独立重建工作区，源库始终只读。必须提供作者确认的开书设定，不从污染的旧记忆猜测初始状态。仅保留原作品基础信息、卷计划、章节标题/大纲/正文；从开书设定重新构造人物、关系、世界观、事件和伏笔。开书设定中的book和volumes不用于覆盖源库；events必须属于第0章，foreshadows只能是尚未推进或兑现的初始条目（planted_chapter=0）。如原圣经包含未来伏笔或已发生事件，应由作者单独整理确认后再提供。
+
+```bash
+python -m novelkit.rebuild_workspace prepare --source data/novel.db --project YOUR_SLUG --bible data/approved-initial-bible.json --out data/rebuild-test
+python -m novelkit.rebuild_workspace advance --out data/rebuild-test --limit 20
+```
+
+prepare不调用模型，输出目录必须不存在。也可在prepare中传入 --packet data/repair-12-14.json --review data/repair-12-14-review.json，使用第九批限定范围通过、哈希匹配的候选正文；报告通过不代表全书已经通过质量审核。
+
+advance需要真实API，每次最多20章，从第1章开始依次重建。每章抽取与正文入库在候选数据库事务内完成，失败不写入该章；再次执行相同命令会跳过已完成章节。重建期间未来正文未写入候选数据库；不使用旧抽取缓存。保留原章节标题，机械重建阶段摘要以减少模型调用。输入清单哈希、源作品版本及候选正文抽取状态不匹配则停止。源码更新、作者手工修改派生记忆等不在当前版本校验范围内，禁止把此工作区当作正式续写库。报告中的high_flags需要人工排查。
+
+输出candidate.db和input.json只用于隔离验证，不是完整的生产库替代品。旧版本历史、批注、人工维护的额外档案、创作案例库、V2结构化认知和读者期待未复制；需另行迁移/回填、重新审稿和核对后才能考虑正式合并。canonical_write_allowed始终为false。input.json包含全部正文，仅放在本地已忽略的data/目录内。尚未开放自动替换源库。
+
+本轮新增7项测试实际通过；原上传V1副本加新测试共71项通过。未重新执行最新V2完整回归。真实历史作品重建及模型语义准确性尚未验证。
