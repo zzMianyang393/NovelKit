@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 from pathlib import Path
 import tempfile
 import sqlite3
@@ -71,7 +72,7 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(ss.main(['run',str(self.manifest),'--evaluator','test','--api']),1)
 
     def test_busy_book_isolated(self):
-        with sqlite3.connect(self.jobs[0]['db'].with_suffix('.study-lock.db')) as lock:
+        with closing(sqlite3.connect(self.jobs[0]['db'].with_suffix('.study-lock.db'))) as lock:
             lock.execute('BEGIN EXCLUSIVE')
             r=ss.execute(self.jobs,self.model,max_units=1,workers=2)
         self.assertEqual(r['status_counts'],{'busy':1,'paused_budget':1})
