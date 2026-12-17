@@ -38,14 +38,37 @@ def decide(llm, choice, prior):
     return data
 
 
+def arbitrate(llm, design, decisions):
+    """Author-level coordination; never modify the individual decision records."""
+    if len(decisions) < 2:
+        return None
+    selected = {d["character"]: d["selected_id"] for d in decisions}
+    basis = digest([design, decisions])
+    payload = {"basis": basis, "scenes": design["scenes"], "decisions": decisions}
+    system = """你是剧情冲突仲裁者。协调独立行动产生的利益冲突，而非让人物服从主角或强行达成策划目标。必须保留各人物已选择的行动作为起点；若行动不能同时成功，描述实际碰撞、代价、结果及仍然未知的信息。不把他人的认知直接转移给人物，不添加已发生事实。只返回JSON：basis（照抄），actions:[{character,option_id,outcome,cost}], resolution, uncertainty。actions必须完整覆盖所有输入人物且option_id等于其selected_id；所有描述非空。"""
+    result = llm.json(system, json.dumps(payload, ensure_ascii=False), task="character_arbitration")
+    _text(result, ("basis", "resolution", "uncertainty"))
+    actions = result.get("actions")
+    if result["basis"] != basis or not isinstance(actions, list) or len(actions) != len(selected):
+        raise ValueError("人物仲裁版本或行动列表无效")
+    seen = set()
+    for action in actions:
+        _text(action, ("character", "option_id", "outcome", "cost"))
+        name = action["character"]
+        if name in seen or name not in selected or action["option_id"] != selected[name]:
+            raise ValueError("人物仲裁擅自改变行动或人物身份")
+        seen.add(name)
+    return result
+
+
 def join(scenes):
     return "\n\n".join(scenes)
 
 
-def generate(llm, ctx, design, prior, extra, *, decisions=False, scenes=False, progress=None, save=lambda p: None, stream=True):
+def generate(llm, ctx, design, prior, extra, *, decisions=False, scenes=False, arbitration=False, progress=None, save=lambda p: None, stream=True):
     """Save each completed decision/scene; a retry can resume exact progress."""
     progress = dict(progress or {})
-    key = digest([design, prior, extra, decisions, scenes])
+    key = digest([design, prior, extra, decisions, scenes, arbitration])
     if progress.get("key") != key:
         progress = {"key": key, "decisions": [], "scenes": []}
     if decisions:
@@ -54,6 +77,11 @@ def generate(llm, ctx, design, prior, extra, *, decisions=False, scenes=False, p
             progress["decisions"].append(decide(llm, choice, prior))
             save(progress)
     decision_text = "\n\n【独立人物行动候选（非既成事实）】\n" + json.dumps(progress["decisions"], ensure_ascii=False) if progress["decisions"] else ""
+    if arbitration and len(progress["decisions"]) >= 2:
+        if "arbitration" not in progress:
+            progress["arbitration"] = arbitrate(llm, design, progress["decisions"])
+            save(progress)
+        decision_text += "\n\n【作者层行动冲突协调（非既成事实）】\n" + json.dumps(progress["arbitration"], ensure_ascii=False)
     if not scenes:
         from . import agents
         return agents.write(llm, ctx, stream=stream, extra=extra + decision_text), []
