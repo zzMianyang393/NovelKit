@@ -98,7 +98,7 @@ def submit(job, model, request_id, report, every=4):
         result = phase.advance(db,m,history,llm,evaluator,every)
         if not llm.used or result['new_phases'] != 1:
             raise ValueError('未提交阶段报告')
-        return dict(status='accepted', task=req['task'], new_units=0, new_phases=1, phase=result, progress=r['progress'])
+        return dict(status='accepted', task=req['task'], new_units=0, new_phases=1, phase=result, progress=dict(r['progress'], phase_cursor=result['cursor']))
 
 
 class Session:

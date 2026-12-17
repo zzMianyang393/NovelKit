@@ -35,7 +35,9 @@ class StudyClientTests(unittest.TestCase):
         self.assertEqual(self.commit(session,'WorkBuddy-Synthetic-Reviewer')['new_units'],1)
         self.assertEqual(self.commit(session,'DeepSeek')['new_units'],0)
         self.assertEqual(self.commit(session,'Independent-Synthetic-Reviewer')['new_units'],1)
-        self.assertEqual(self.commit(session,'GLM')['new_phases'],1)
+        phase=self.commit(session,'GLM')
+        self.assertEqual(phase['new_phases'],1)
+        self.assertEqual(phase['progress']['phase_cursor'],2)
         self.assertEqual(session.status()['completed_units'],2)
         self.assertEqual(session.next('书','Hy4 Flash')['request']['payload']['unit']['unit'],3)
         import sqlite3
