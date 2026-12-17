@@ -96,6 +96,7 @@ def build_prompt(db, pid, project, cfg, no, body, mode: str = "editor", *, draft
 - ai_tone 为 {score, evidence, reason}：0–10 整数，越高表示 AI 套话/翻译腔/旁白说教越重，附改法。
 - issues 为 {severity, kind, message, evidence, fix} 列表（kind 可选：节奏/钩子/爽感/出戏/AI味/弃书点），evidence 须为本章逐字原句。
 - 用前情逐项核对发难、翻盘和事后得失。若读者能提前猜完这三步，列明最相似的前章与本章可以改变后果的地方。
+- 根据本书故事前提评估本章是否给出了新的实际收益、损失、选择或关系变化，而不是只推进查证过程；不要要求每章强行打脸、反转或升级。区分新的悬念与上一章承诺迟迟不兑现。
 不要输出 markdown 代码块或 JSON 以外的文字。"""
         parts = [
             f"本书《{project['title']}》（{project.get('genre', '')}）第 {no} 章（正文版本 hash={body_hash}）。",

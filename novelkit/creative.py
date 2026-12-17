@@ -80,6 +80,13 @@ def _audit(llm, db, pid, project, cfg, no, body, mode):
     return data
 
 
+def minimum_words(w):
+    value = w.get("creative_min_words", 0)
+    if type(value) is not int or not 0 <= value <= 50000:
+        raise CreativeError("creative_min_words 必须为0至50000的整数")
+    return value
+
+
 def assess(llm, db, pid, project, cfg, no, title, ctx, body, prev_texts):
     w = cfg.get("writing", {})
     static = scorer.score_chapter(f"# 第{no}章 {title}\n\n{body}", slug=project["slug"], chapter_no=no,
@@ -88,6 +95,11 @@ def assess(llm, db, pid, project, cfg, no, title, ctx, body, prev_texts):
     reader = _audit(llm, db, pid, project, cfg, no, body, "reader")
     issues = [dict(i, source=mode) for mode, report in (("editor", editor), ("reader", reader)) for i in report["issues"]]
     blockers = [i for i in issues if i["severity"] == "high"]
+    minimum = minimum_words(w)
+    actual = word_count(body)
+    if minimum and actual < minimum:
+        blockers.append(dict(severity="high", kind="篇幅", message=f"正文{actual}字，低于{minimum}字下限",
+                             evidence="", fix="增加有实际作用的行动、冲突后果或兑现，不复述和堆砌描写", source="quality"))
     # Static stylistic deductions remain diagnostic; only the existing hard vetoes block.
     blockers += [dict(severity="high", kind="静态红线", message=v["message"], evidence="", fix=v["fix"], source="static")
                  for v in static["vetoes"]]
@@ -164,6 +176,9 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
         retries = int(w.get("creative_max_repairs", 2))
         if not 0 <= retries <= 10:
             raise CreativeError("creative_max_repairs 必须在0至10之间")
+        minimum = minimum_words(w)
+        if minimum:
+            ctx = dict(ctx, min_words=minimum)
         effort = creative_policy.select(w, ctx.get("outline", {}), no)
         budgets = creative_policy.budgets(w, effort)
         query = json.dumps(ctx.get("outline", {}), ensure_ascii=False) + " " + str(project.get("genre", ""))
