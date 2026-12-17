@@ -189,6 +189,8 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
         extra += story_state.render(prior)
         if story_state.enabled(cfg, llm, "expectation_ledger_v2"):
             extra += expectations.render(db, pid, no, budgets["expectation_context_chars"])
+        feedback_items = learning.review_feedback(db, pid, no, w.get("review_feedback_chars", 1400)) if w.get("review_feedback_v2", False) else []
+        extra += learning.render_feedback(feedback_items)
         if effort["mode"] != "manual" or w.get("supplement_context_chars") is not None or effort["arbitration"]:
             extra += "\n\n【执行策略】\n" + json.dumps({"effort": effort, "supplement_budgets": budgets}, ensure_ascii=False)
         def generate(design, suffix="", initial=False, escalate=False):
@@ -211,7 +213,7 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
             return state["body"], state["report"]["issues"]
         if not state:
             design = plan(llm, ctx, extra)
-            record("planned", design=design, craft_ids=[r["id"] for r in references], effort=effort, supplement_budgets=budgets)
+            record("planned", design=design, craft_ids=[r["id"] for r in references], effort=effort, supplement_budgets=budgets, review_feedback=feedback_items)
             persist("planned", design=design, attempt=0, seen=[], repaired_blockers=[])
             print("[V2] 已完成剧情候选、人物行动与场景构思", flush=True)
         if state["stage"] == "planned":

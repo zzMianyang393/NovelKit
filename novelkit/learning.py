@@ -47,6 +47,62 @@ def repeat_diagnosis(previous, blockers):
             for kind in sorted(k for k in repeated if isinstance(k, str) and k)][:8]
 
 
+def review_feedback(db, pid, no, budget=1400, window=3):
+    """Carry only evidence-backed unresolved findings from accepted, current chapters."""
+    if type(budget) is not int or not 0 <= budget <= 6000 or type(window) is not int or not 1 <= window <= 5:
+        raise ValueError("审稿反馈字符预算或章节范围无效")
+    if budget < 2 or no <= 1:
+        return []
+    bodies = {r["no"]: r["text"] for r in db.q(
+        "SELECT no,text FROM chapter WHERE project_id=? AND no>=? AND no<? AND trim(text)<>''", (pid, max(1, no-window), no))}
+    hashes = {ch: text_digest(body) for ch, body in bodies.items()}
+    accepted, reports = {}, {}
+    # Only relevant assessed/accepted records are returned, not full draft logs.
+    for r in db.q("""SELECT detail FROM run_log WHERE project_id=? AND action='creative_v2'
+        AND json_extract(detail,'$.chapter')>=? AND json_extract(detail,'$.chapter')<?
+        AND json_extract(detail,'$.stage') IN ('accepted','assessed') ORDER BY id DESC""", (pid, max(1, no-window), no)):
+        row = json.loads(r["detail"])
+        ch, stage = row["chapter"], row["stage"]
+        if ch not in hashes or row.get("text_hash") != hashes[ch]:
+            continue
+        key = (ch, row["run_id"], row["attempt"], row["text_hash"])
+        if stage == "accepted":
+            accepted.setdefault(ch, key)
+        else:
+            reports.setdefault(key, row["report"])
+    items, seen = [], set()
+    for ch, key in sorted(accepted.items(), reverse=True):
+        report = reports.get(key)
+        if not report or report.get("blockers") != []:
+            continue
+        for issue in report.get("issues", []):
+            if issue.get("severity") not in ("mid", "low") or any(not isinstance(issue.get(k), str) or not issue[k].strip() for k in ("kind", "message", "evidence", "fix")):
+                continue
+            if issue["evidence"] not in bodies[ch]:
+                continue
+            identity = (ch, issue["kind"], issue["evidence"])
+            if identity in seen:
+                continue
+            seen.add(identity)
+            items.append(dict(chapter=ch, version=hashes[ch], **{k: issue[k] for k in ("severity", "kind", "message", "evidence", "fix")}))
+    items.sort(key=lambda i: (i["severity"] != "mid", -i["chapter"]))
+    chosen = []
+    for item in items:
+        if len(chosen) >= 6:
+            break
+        if len(json.dumps(chosen + [item], ensure_ascii=False)) <= budget:
+            chosen.append(item)
+    return chosen
+
+
+def render_feedback(items):
+    if not items:
+        return ""
+    return ("\n\n【近期已入库章节审稿反馈】\n以下是既有审稿意见，不是新剧情事实或自动判定的根因。"
+            "本章策划与正文应针对仍相关的问题改变情节或表达；不要重复改写已经入库的历史章节。\n"
+            + json.dumps(items, ensure_ascii=False))
+
+
 def rate(db, pid, case_id, run_id, verdict, reason):
     if verdict not in ("helpful", "neutral", "harmful") or not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 500:
         raise ValueError("人工评价须包含有效结论及1至500字符理由")
