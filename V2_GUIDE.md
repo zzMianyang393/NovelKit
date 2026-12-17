@@ -374,3 +374,11 @@ python -m novelkit.preference_learning list --project YOUR_SLUG
 支持API或--exchange外部模型桥接（exit75）。外部模式通过确定性请求响应复用已完成比较；API模式目前没有额外子步骤检查点。queue重新校验完整报告，将比较结果及原文证据写入项目run_log的aesthetic_preference_v2记录，有一致偏好时加入现有craft_case待批准队列；同pair_id的同一报告幂等，禁止覆盖不同报告冒充更多支持；改变共同上下文会产生不同pair_id，仍不能将它当作独立样本。原始pair/report及交换记录应保存在私有data目录。进入创作上下文的经验不包含双边原文引文，且需要现有craft_memory approve显式批准。当前不自动提升权重、不自动批准、不跨项目传播、不训练模型；真实独立模型多评委校准、经验效果验证与淘汰、自动抽取流水线候选及按需触发尚待开发。
 
 新增6项专项测试，本地218项完整回归通过。真实实验用第六章两份候选正文及两段试写，共四次顺序交换比较和两次经验提取；同一ChatGPT两次均偏好同一文本，产生两条暂定经验。与此前十条文学研读经验共同保存在独立实验库中，均pending，未影响正式写作。实验内容不上传GitHub。
+
+## 第二十批：阅读体验、情绪意图兑现及卖点追踪（基础版）
+
+writing.reader_experience_v2 默认false。启用时通过原有双审和阶段门禁后、入库前追加 reader_experience 和 reader_intent_match 两个模型任务。第一轮仅提供作品定位、最近两章及当前正文，不提供策划、审稿结论或显式卖点台账；第二轮对照reader_beats（普通策划使用reader_expectation）和作者显式声明的卖点。八维诊断采用strong/mixed/weak/not_applicable/uncertain，不新增硬门槛。逐字证据和请求摘要验证的是报告来源，不证明真实读者情绪或语义判断正确。同模型分角色不属于独立评价。报告无效记为unavailable；服务中断沿用原恢复路径，第一次读稿完成后保存检查点。最近两章正文会增加上下文开销。
+
+writing.selling_points_v2 是项目slug到列表的映射，例如 {"my-book":[{"id":"ability","promise":"利用遗声发现机会","limits":"不能读取未来"}]}。启用阅读体验后按作者声明追踪demonstrated/suggested/repeated/absent/uncertain；候选用途不修改人物或世界观。只读取最近十章已接受且当前正文、最近前文版本与卖点配置均匹配的报告，按独立字符预算selling_point_context_chars（默认1800）传回策划与正文。历史数据尚未自动回填；没有记录不代表没有展示。非阻断性诊断；不自动批准审美经验或验证学习因果效果。
+
+新增6项专项测试。远程回归及真实正文实验结果另行记录。

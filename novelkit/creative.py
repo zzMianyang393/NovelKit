@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import agents, craft_memory, creative_competition, creative_policy, expectations, learning, progress_review, prompts, review, scene_engine, scorer, story_state, workflow
+from . import agents, craft_memory, creative_competition, creative_policy, expectations, learning, progress_review, prompts, reader_experience, review, scene_engine, scorer, selling_point, story_state, workflow
 from .db import text_digest
 from .llm import LLMError, OpenAICompat
 from .textutil import clean, word_count
@@ -197,6 +197,9 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
             extra += expectations.render(db, pid, no, budgets["expectation_context_chars"])
         feedback_items = learning.review_feedback(db, pid, no, w.get("review_feedback_chars", 1400)) if w.get("review_feedback_v2", False) else []
         extra += learning.render_feedback(feedback_items)
+        points = selling_point.configured(w, project["slug"]) if w.get("reader_experience_v2", False) else []
+        if points:
+            extra += selling_point.render(db, pid, no, points, w.get("selling_point_context_chars", 1800))
         if effort["mode"] != "manual" or w.get("supplement_context_chars") is not None or effort["arbitration"]:
             extra += "\n\n【执行策略】\n" + json.dumps({"effort": effort, "supplement_budgets": budgets}, ensure_ascii=False)
         def generate(design, suffix="", initial=False, escalate=False):
@@ -263,6 +266,13 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
                     report = dict(report, progress_review=diagnostic)
                     persist("assessed", report=report)
                     record("progress_review", attempt=attempt, text_hash=digest, report=diagnostic)
+                if w.get("reader_experience_v2", False) and "reader_experience" not in report:
+                    experience = reader_experience.audit(db,pid,no,body,project,state["design"],points,llm,
+                        observed=state.get("experience_read") if state.get("experience_attempt")==attempt else None,
+                        save=lambda observed: persist("assessed",experience_read=observed,experience_attempt=attempt))
+                    report = dict(report,reader_experience=experience)
+                    persist("assessed",report=report)
+                    record("reader_experience",attempt=attempt,text_hash=digest,report=experience)
                 if use_state:
                     story_state.capture(db, pid, no, body, prior, llm)
                 craft_memory.propose_repairs(db, pid, no, body, state["repaired_blockers"], report["issues"])
