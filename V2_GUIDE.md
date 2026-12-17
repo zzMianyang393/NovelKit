@@ -347,3 +347,13 @@ V2 新增 writing.creative_min_words（0至50000的整数，默认0保留原行�
 与原一次creative_plan相比，启用场景试写后首次策划用6个模型任务（增加5个）；关闭场景试写时3个。建议只在重点章节显式启用，任务路由沿用已有配置；真实Token与费用须另行测量。
 
 新增5项离线测试，本地206项全通过。实验第6章基线与竞争版来自同一前五章数据库、同一适配大纲及相同普通创作模式，实际运行至完整候选正文和双审；由同一ChatGPT分角色回应，尚无人工或独立模型盲评。实验正文、数据库、交换数据不上传GitHub。
+
+## 第十八批：证据分级的小说研读入口
+
+新增 novelkit.literary_study：prepare将本地研读笔记或有权使用的正文片段（40至12000字符）绑定原著、作者、来源、定位、资料类型、使用声明及完整摘要。study发出literary_study任务，输出1至4条暂定经验、适用条件、反例、原创验证方法和材料内逐字证据。支持--exchange外部模型桥接（exit75），或现有API配置。公开简介、评论、访谈均以自己的归纳笔记输入，不能作为小说原文，程序限制其只能提出作品级假设；正文片段也只能支持局部研究。摘要绑定的是本地笔记，不证明网页真实性或访问权限，来源核验仍由研究者承担。不自动抓取网站、不绕过付费墙、不默认复制全文。
+
+queue把经过版本及结构校验的报告写入现有craft_case待批准队列；保留来源摘要与适用条件，避免把原文引文送进后续写作。报告和来源文件应在私有data目录长期保留；仅保存摘要不会自动恢复资料。人工批准仍使用craft_memory approve，未经批准不会检索。当前不自动校准作者审美、不自动评价经验有效性、不实现全文分章或自动联网抓取。
+
+示例：python -m novelkit.literary_study prepare --work 作品 --author 作者 --kind criticism_note --origin https://example.org/article --locator 评论 --rights original_research_note --file data/note.txt --out data/source.json
+然后 python -m novelkit.literary_study study data/source.json --out data/study.json --exchange data/study-exchange
+最后 python -m novelkit.literary_study queue data/source.json data/study.json --project YOUR_SLUG
