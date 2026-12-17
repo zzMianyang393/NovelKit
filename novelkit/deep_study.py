@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from . import corpus_study as corpus
+from . import corpus_study as corpus, study_memory
 from .config import load_config
 from .external import ExternalLLM, PendingExternal, read_json, write_json
 from .llm import LLMError, MockLLM, build_llm
@@ -56,13 +56,19 @@ def verified(path,m):
     return text
 
 
-def packet(m,text,i,previous):
+def packet(m,text,i,previous,memory=None):
     u=m["units"][i-1];body=text[u["start"]:u["end"]]
     if corpus.sha(body.encode("utf-8"))!=u["sha256"]:
         raise ValueError("单元正文版本不符")
     p=dict(plan_id=m["plan_id"],work=m["work"],author=m["author"],unit=u,body=body,
            previous=None if previous is None else dict(report_id=digest(previous),summary=previous["summary"],open_questions=previous["open_questions"]))
-    p["basis"]=digest([SYSTEM,p]);return p
+    if memory is not None:
+        p["memory"]=memory
+    p["basis"]=digest([system_for(p),p]);return p
+
+
+def system_for(p):
+    return SYSTEM + (study_memory.RECALL_NOTE if "memory" in p else "")
 
 
 def field(value,limit):
@@ -95,6 +101,7 @@ def connect(path,m):
         with db:
             db.execute("CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK(id=1), plan_id TEXT NOT NULL)")
             db.execute("CREATE TABLE IF NOT EXISTS study (unit INTEGER PRIMARY KEY, report TEXT NOT NULL, report_id TEXT NOT NULL, evaluator TEXT NOT NULL, input_chars INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS recall_mode (unit INTEGER PRIMARY KEY, mode TEXT NOT NULL)")
             db.execute("INSERT OR IGNORE INTO meta VALUES(1,?)",(m["plan_id"],))
             if db.execute("SELECT plan_id FROM meta WHERE id=1").fetchone()[0]!=m["plan_id"]:
                 raise ValueError("研读库属于另一个原文版本或切分方案")
@@ -103,17 +110,25 @@ def connect(path,m):
         db.close();raise
 
 
-def prefix(db,m,text):
+def prefix(db,m,text,*,memory=None,history=None):
     previous=None;count=0;cost=0
+    if memory is None:memory=study_memory.Memory()
+    modes=dict(db.execute("SELECT unit,mode FROM recall_mode"))
     for i,raw,h,evaluator,chars in db.execute("SELECT unit,report,report_id,evaluator,input_chars FROM study ORDER BY unit"):
         if i!=count+1 or i>len(m["units"]):
             raise ValueError("研读进度有缺口或越界")
-        p=packet(m,text,i,previous);r=json.loads(raw)
-        if validate(r,p)!=r or digest(r)!=h or chars!=len(SYSTEM)+len(json.dumps(p,ensure_ascii=False)) or not evaluator.strip():
+        mode=modes.pop(i,None)
+        if mode not in (None,"lexical-v1"):raise ValueError("未知历史检索版本")
+        u=m["units"][i-1]
+        recalled=memory.retrieve(text[u["start"]:u["end"]],max(1,i-1)) if mode else None
+        p=packet(m,text,i,previous,recalled);r=json.loads(raw)
+        if validate(r,p)!=r or digest(r)!=h or chars!=len(system_for(p))+len(json.dumps(p,ensure_ascii=False)) or not evaluator.strip():
             raise ValueError("已保存研读报告或预算记录损坏")
+        memory.add(i,r)
+        if history is not None:history.append(r)
         previous=r;count=i;cost+=chars
+    if modes:raise ValueError("历史检索记录缺少对应研读单元")
     return count,previous,cost
-
 
 def progress(m,count,cost):
     chars=m["units"][count-1]["end"] if count else 0
@@ -121,23 +136,28 @@ def progress(m,count,cost):
                 studied_chars=chars,total_chars=m["normalized_chars"],coverage=round(chars/m["normalized_chars"]*100,6),validated_prompt_chars=cost)
 
 
-def advance(db,m,text,llm,*,evaluator,max_units=10,max_input_chars=150000):
+def advance(db,m,text,llm,*,evaluator,max_units=10,max_input_chars=150000,memory_v2=False):
     if isinstance(llm,MockLLM):
         raise ValueError("正式研读不使用Mock模型")
     evaluator=field(evaluator,150)
     if type(max_units) is not int or max_units<1 or type(max_input_chars) is not int or max_input_chars<1:
         raise ValueError("本次研读单元与输入字符预算须为正整数")
-    count,previous,cost=prefix(db,m,text);used=0;start=count
+    memory=study_memory.Memory()
+    count,previous,cost=prefix(db,m,text,memory=memory);used=0;start=count
     while count<len(m["units"]) and count-start<max_units:
-        i=count+1;p=packet(m,text,i,previous);user=json.dumps(p,ensure_ascii=False);chars=len(SYSTEM)+len(user)
+        i=count+1;u=m["units"][i-1]
+        recalled=memory.retrieve(text[u["start"]:u["end"]],max(1,i-1)) if memory_v2 else None
+        p=packet(m,text,i,previous,recalled);system=system_for(p);user=json.dumps(p,ensure_ascii=False);chars=len(system)+len(user)
         if used+chars>max_input_chars:
             break
         if isinstance(llm,ExternalLLM):
             llm.chapter=i
-        r=validate(llm.json(SYSTEM,user,task="deep_study",retries=0),p)
+        r=validate(llm.json(system,user,task="deep_study",retries=0),p)
         # A concurrent writer cannot overwrite an already committed unit.
         with db:
             db.execute("INSERT INTO study VALUES(?,?,?,?,?)",(i,json.dumps(r,ensure_ascii=False),digest(r),evaluator,chars))
+            if memory_v2:db.execute("INSERT INTO recall_mode VALUES(?,?)",(i,"lexical-v1"))
+        memory.add(i,r)
         count=i;previous=r;cost+=chars;used+=chars
     return dict(progress(m,count,cost),status="complete" if count==len(m["units"]) else "paused_budget",new_units=count-start,session_validated_prompt_chars=used)
 
@@ -148,7 +168,7 @@ def main(argv=None):
     for action in ("status","run"):
         a=sub.add_parser(action);a.add_argument("file",type=Path);a.add_argument("plan",type=Path);a.add_argument("--db",type=Path,required=True)
         if action=="run":
-            a.add_argument("--evaluator",required=True);a.add_argument("--exchange",type=Path);a.add_argument("--max-units",type=int,default=10);a.add_argument("--max-input-chars",type=int,default=150000)
+            a.add_argument("--evaluator",required=True);a.add_argument("--exchange",type=Path);a.add_argument("--max-units",type=int,default=10);a.add_argument("--max-input-chars",type=int,default=150000);a.add_argument("--memory-v2",action="store_true")
     args=ap.parse_args(argv);db=None
     try:
         if args.action=="prepare":
@@ -161,7 +181,7 @@ def main(argv=None):
                 count,_,cost=prefix(db,m,text);result=progress(m,count,cost)
             else:
                 llm=ExternalLLM(args.exchange,["deep_study",m["plan_id"],args.evaluator]) if args.exchange else build_llm(load_config())
-                result=advance(db,m,text,llm,evaluator=args.evaluator,max_units=args.max_units,max_input_chars=args.max_input_chars)
+                result=advance(db,m,text,llm,evaluator=args.evaluator,max_units=args.max_units,max_input_chars=args.max_input_chars,memory_v2=args.memory_v2)
         print(json.dumps(result,ensure_ascii=False));return 0
     except PendingExternal as e:
         print(json.dumps(dict(status="waiting",request=str(e.request),response=str(e.response)),ensure_ascii=False));return 75
