@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import uuid
 
-from . import agents, craft_memory, creative_policy, expectations, learning, progress_review, prompts, review, scene_engine, scorer, story_state, workflow
+from . import agents, craft_memory, creative_competition, creative_policy, expectations, learning, progress_review, prompts, review, scene_engine, scorer, story_state, workflow
 from .db import text_digest
 from .llm import LLMError, OpenAICompat
 from .textutil import clean, word_count
@@ -61,9 +61,15 @@ scenes:[{pov,goal,choice,consequence,omit}]。所有字段均为非空字符串�
 
 def guidance(data):
     selected = next(c for c in data["candidates"] if c["id"] == data["selected_id"])
-    return json.dumps({"selected": selected, "rationale": data["rationale"],
-                       "reader_expectation": data["reader_expectation"], "author_intent": data["author_intent"],
-                       "character_choices": data["character_choices"], "scenes": data["scenes"]}, ensure_ascii=False)
+    result = {"selected": selected, "rationale": data["rationale"],
+              "reader_expectation": data["reader_expectation"], "author_intent": data["author_intent"],
+              "character_choices": data["character_choices"], "scenes": data["scenes"]}
+    for key in ("reader_beats", "selected_trial"):
+        if key in data:
+            result[key] = data[key]
+    if "selected_trial" in result:
+        result["trial_note"] = "试写是候选表达，不是已发生事实；保留有效表达和因果，可按全章自然衔接调整，勿重复粘贴。"
+    return json.dumps(result, ensure_ascii=False)
 
 
 def _audit(llm, db, pid, project, cfg, no, body, mode):
@@ -211,8 +217,15 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
                 state = {}
         if state.get("stage") == "accepted":
             return state["body"], state["report"]["issues"]
-        if not state:
-            design = plan(llm, ctx, extra)
+        competition = bool(w.get("creative_competition_v2", False))
+        trials = bool(w.get("creative_trial_v2", True))
+        if not state or state.get("stage") == "competing":
+            if competition:
+                design, trace = creative_competition.run(llm, ctx, extra, trials=trials,
+                    progress=state.get("competition_progress"), save=lambda p: persist("competing", competition_progress=p))
+                record("competition", trace=trace)
+            else:
+                design = plan(llm, ctx, extra)
             record("planned", design=design, craft_ids=[r["id"] for r in references], effort=effort, supplement_budgets=budgets, review_feedback=feedback_items)
             persist("planned", design=design, attempt=0, seen=[], repaired_blockers=[])
             print("[V2] 已完成剧情候选、人物行动与场景构思", flush=True)
@@ -267,7 +280,12 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
             structural = {"剧情", "逻辑", "重复", "节奏", "连贯性", "追读意愿", "剧情停滞", "人物", "人物动机", "主线"}
             if workflow.enabled(cfg, llm, "creative_replan_v2") and any(i["kind"] in structural or i.get("source") == "arc" for i in blockers):
                 feedback = json.dumps({"failed_design": design, "blockers": blockers, "repeated": repeated}, ensure_ascii=False)
-                design = plan(llm, ctx, extra + "\n\n【失败方案与证据：必须改变导致失败的情节选择】\n" + feedback)
+                replan_extra = extra + "\n\n【失败方案与证据：必须改变导致失败的情节选择】\n" + feedback
+                if competition:
+                    design, trace = creative_competition.run(llm, ctx, replan_extra, trials=trials)
+                    record("competition_replan", attempt=attempt, trace=trace)
+                else:
+                    design = plan(llm, ctx, replan_extra)
                 if guidance(design) == guidance(state["design"]):
                     raise CreativeError("剧情重构没有产生新方案")
                 escalate = w.get("creative_effort") == "adaptive" and effort["mode"] == "standard"
