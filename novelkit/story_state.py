@@ -53,6 +53,24 @@ def _prior_versions(db, pid, no):
         "SELECT no,text FROM chapter WHERE project_id=? AND no<? AND trim(text)<>''", (pid, no))}
 
 
+def _prefix_step(previous, no, body_hash):
+    return digest([previous, int(no), body_hash])
+
+
+def _prefix_digest(versions):
+    result = digest("story-prefix-v1")
+    for no, h in sorted(versions.items(), key=lambda item: int(item[0])):
+        result = _prefix_step(result, no, h)
+    return result
+
+
+def prior_matches(row, versions):
+    """New compact version chain; retain the original exact legacy check."""
+    if "prior_digest" in row:
+        return row["prior_digest"] == _prefix_digest(versions)
+    return row.get("prior_versions") == versions
+
+
 def history(db, pid, no):
     """Only version-matching prior snapshots; missing data is not evidence of ignorance."""
     current = {int(r["no"]): text_digest(r["text"]) for r in db.q(
@@ -63,8 +81,17 @@ def history(db, pid, no):
         if ch not in selected and current.get(ch) == row["text_hash"]:
             selected[ch] = row
     events, beliefs = {}, {}
-    for ch, row in sorted(selected.items()):
-        if "prior_versions" in row and row["prior_versions"] != {str(k): v for k, v in current.items() if k < ch}:
+    prefix = digest("story-prefix-v1")
+    for ch, body_hash in sorted(current.items()):
+        row = selected.get(ch)
+        before = prefix
+        prefix = _prefix_step(prefix, ch, body_hash)
+        if row is None:
+            continue
+        if "prior_digest" in row:
+            if row["prior_digest"] != before:
+                continue
+        elif "prior_versions" in row and row["prior_versions"] != {str(k): v for k, v in current.items() if k < ch}:
             continue
         # Dropping a changed source also drops its dependent edges, not just its text.
         deps = row.get("dependencies", {})
@@ -136,13 +163,14 @@ def capture(db, pid, no, body, prior, llm, *, require_current=False):
     with db.transaction():
         if _prior_versions(db, pid, no) != prior_versions:
             raise StoryError("抽取期间前文版本发生变化")
-        current_events = {e["id"]: _event_version(e) for e in history(db, pid, no)["events"]}
-        if any(current_events.get(k) != v for k, v in dependencies.items()):
-            raise StoryError("抽取期间引用的历史事件发生变化")
+        if dependencies:
+            current_events = {e["id"]: _event_version(e) for e in history(db, pid, no)["events"]}
+            if any(current_events.get(k) != v for k, v in dependencies.items()):
+                raise StoryError("抽取期间引用的历史事件发生变化")
         if require_current and text_digest(db.val("SELECT text FROM chapter WHERE project_id=? AND no=?", (pid, no), "")) != digest:
             raise StoryError("历史正文在抽取期间发生变化")
         _log(db, pid, "story_state_v2", {"chapter": no, "text_hash": digest, "events": events, "beliefs": beliefs,
-             "prior_versions": prior_versions, "dependencies": dependencies})
+             "prior_digest": _prefix_digest(prior_versions), "dependencies": dependencies})
 
 
 def arc_every(cfg):

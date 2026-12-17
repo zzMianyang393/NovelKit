@@ -23,7 +23,7 @@ def status(db, pid, start, end):
             records[no] = row
     def valid(no):
         row = records.get(no)
-        if row is None or row.get("prior_versions") != story_state._prior_versions(db, pid, no):
+        if row is None or not story_state.prior_matches(row, story_state._prior_versions(db, pid, no)):
             return False
         events = {e["id"]: story_state._event_version(e) for e in story_state.history(db, pid, no)["events"]}
         return all(events.get(k) == v for k, v in row.get("dependencies", {}).items())

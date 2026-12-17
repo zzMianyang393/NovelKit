@@ -286,3 +286,20 @@ advance需要真实API，每次最多20章，从第1章开始依次重建。每�
 supplement_context_chars仅控制三个附加记忆模块的分配额度：案例、结构化认知、读者期待。按模式设定权重，并在各自上限内重新分配剩余额度。未指定时，manual沿用各项原预算，standard默认4500字符分配上限，deep默认各项上限之和。固定提示文字、主上下文、正文、审稿内容以及场景前文不计入该额度；这不是完整提示词或Token硬上限。禁用某模块时暂不将其额度动态回收。执行策略和分配额度记录在planned日志中，并通过现有上下文签名参与检查点匹配。分级不改变原有审稿阈值、静态硬红线和跨章门禁配置。
 
 新增8项离线测试：模式选择、额度分配、无效配置、仲裁完整性与版本校验、普通章双审、关键章仲裁和场景中断恢复。上轮174项完整测试已在Windows及Linux的GitHub Actions中通过；本轮测试结果以实际CI日志为准。尚未进行真实API、实际Token节省量或创作质量对照实验。
+
+## 第十三批：千章级认知版本元数据压缩与可同步 Skill
+
+新生成的story_state_v2记录用固定64字符的prior_digest替代逐章增长的prior_versions。链式摘要按章号递增组合前一摘要、章号、实际正文哈希；读取时逐章计算前缀，仍检测任何前文正文修改、插入或删除。旧prior_versions及更早格式的日志保持原读取兼容，旧日志不会被自动重写。回填状态检查同时识别新旧绑定格式。无历史事件引用时跳过额外一次全量事件重放。新格式只使前文版本绑定字段从每章线性增长变为固定大小；历史全文读取、旧日志解析、事件依赖及其他日志仍有开销，不代表整个数据库或完整创作流程达到线性时间复杂度。未经真实千章创作不能宣称全流程性能达标。
+
+新增可版本控制的skills/novel-studio/SKILL.md。保留原.gitignore中的客户端目录忽略规则，不直接覆盖本地已有技能。从仓库根目录执行：
+
+```bash
+python -m novelkit.install_skill --client codex
+python -m novelkit.install_skill --client codex --apply
+python -m novelkit.install_skill --client workbuddy
+python -m novelkit.install_skill --client workbuddy --apply
+```
+
+默认只检查；Codex目标为.agents/skills/novel-studio/SKILL.md，WorkBuddy目标为.workbuddy/skills/novel-studio/SKILL.md（沿用原项目布局）。已存在不同内容时报告conflict，不覆盖；核对旧技能后可显式使用--apply --replace，保留SKILL.md.pre-v2.bak且不覆盖已有备份。技能要求沿用真实V2流水线、连续处理外部模型请求、独立审稿、诚实报告阻断，避免旧版prompt/ingest/apply绕过门禁。安装后仍需在实际客户端确认技能加载和执行，安装测试不等于客户端端到端兼容性测试。
+
+新增6项离线测试，覆盖新旧版本记录、前文修改、千章合成数据版本元数据及重放、技能安装与旧版本保护。上轮182项Windows/Linux测试已确认通过；本轮结果以GitHub Actions实际日志为准。没有调用真实模型或修改正式小说数据库。
