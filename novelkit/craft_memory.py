@@ -69,6 +69,10 @@ def decide(db, pid, case_id, status):
             raise ValueError("案例不存在")
         if status == "approved" and not _current(db, pid, row):
             raise ValueError("来源章节尚未提交或已发生变化，不能批准")
+        if status == "approved":
+            from .study_craft import eligible
+            if not eligible(db,pid,case_id):
+                raise ValueError("研读经验来源失效、被淘汰或原创盲评证据不足")
         if status == "approved" and row["kind"] == "profile":
             db.ex("UPDATE craft_case SET status='retired' WHERE project_id=? AND kind='profile' AND status='approved'", (pid,))
         db.ex("UPDATE craft_case SET status=? WHERE project_id=? AND id=?", (status, pid, case_id))

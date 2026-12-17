@@ -498,3 +498,17 @@ python -m novelkit.study_reaudit private/work.txt private/plan.json --db private
 ```
 
 在风险单元（分类含混、观察重复使用同一证据）中优先抽查，再补固定哈希抽样；原稿不改时重跑选样一致。默认每次最多列三项，已审活跃版本默认不重复排入，但可指定另一个真实模型标签对同一版本追加审核。没有外部自动调用：收到任务后，在实际选择的客户端从原文核验；输出同 P0 双轴审核，并复制内层和外层各自的 request_id。对照按版本展示结论、各事实项和创作项分歧，不把模型标签当认证或准确率。默认只存对照结果；维护者确定处置后可用原隔离命令，或在提交上显式加 `--quarantine-on-revise`，拒绝和隔离在同一事务提交。不要把这些私有审核文件提交 GitHub。
+
+### 研读经验到原创试验
+
+`study_craft` 复用现有创作经验、写作运行日志和 A/B 盲评。提炼内容是带条件的原创创作假设，不是原著续写，不得含原著引文。观察编号从 1 起。
+
+```sh
+python -m novelkit.study_craft --db private/creative.db --project YOUR_SLUG propose --file private/work.txt --plan private/plan.json --study-db private/study.db --unit 14 --observation 1 --lesson private/lesson.json
+python -m novelkit.study_craft --db private/creative.db --project YOUR_SLUG copies --case 12 --control private/control.db --treatment private/treatment.db
+# 在两个副本中以相同设定、模型、要求和预算正常走已有 V2 流程；分别保留正文和实际运行日志。
+python -m novelkit.study_craft --db private/creative.db --project YOUR_SLUG blind --case 12 --control private/control.db --treatment private/treatment.db --start 1 --end 1 --out private/trial1
+python -m novelkit.study_craft --db private/creative.db --project YOUR_SLUG record --out private/trial1 --rating private/readerA.json --rating private/readerB.json
+```
+
+lesson 使用已有创作案例字段 situation、weak、preferred、reason、tags；只从当前正式报告通过创作审核的观察提炼，禁止 evidence 原文。两个独立数据库副本分别默认禁用/启用该经验，正式库未发生试写。盲评准备核对已有 V2 日志的正文哈希和经验曝光：对照不得用，实验至少有一章用。除目标经验外由操作者控制相同条件，避免把同时换模型或剧情解释为经验造成的差异。每轮至少两份实际人工评分；同一正文对不可重复登记，两轮正向证据仅允许人工批准，不自动晋级；两轮负向即退役。原研读报告被隔离或来源库不可访问时，经验停止供正式检索。不要把过门禁当成文学效果已证实。

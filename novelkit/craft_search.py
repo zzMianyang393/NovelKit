@@ -38,6 +38,9 @@ def retrieve(db, pid, no, query, limit=4, budget=2400):
     chosen = []
     used = 2  # JSON list brackets; default separators add two chars between entries.
     def current(row):
+        from .study_craft import eligible
+        if not eligible(db,pid,row["id"]):
+            return False
         ch = row["chapter_no"]
         if not ch:
             return True
