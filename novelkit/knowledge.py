@@ -284,9 +284,15 @@ def add_event(db: DB, pid: int, data: dict, chapter_no: int) -> int | None:
     title = _s(data.get("title"), 80)
     if not title:
         return None
-    # 同一章同名事件视为重复
-    dup = db.one("SELECT id FROM timeline_event WHERE project_id=? AND chapter_no=? AND title=?",
-                 (pid, chapter_no, title))
+    # Match normalized stored content, not the non-unique event title.
+    dup = db.one("""SELECT id FROM timeline_event
+                 WHERE project_id=? AND chapter_no=? AND title=?
+                 AND COALESCE(story_time,'')=? AND COALESCE(detail,'')=?
+                 AND COALESCE(participants,'')=? AND COALESCE(location,'')=?
+                 AND COALESCE(thread,'')=? ORDER BY id LIMIT 1""",
+                 (pid, chapter_no, title, _s(data.get("story_time"), 60),
+                  _s(data.get("detail"), 600), _s(data.get("participants"), 200),
+                  _s(data.get("location"), 80), _s(data.get("thread"), 80)))
     if dup:
         return dup["id"]
     seq = (db.val("SELECT MAX(seq) FROM timeline_event WHERE project_id=? AND chapter_no=?",
