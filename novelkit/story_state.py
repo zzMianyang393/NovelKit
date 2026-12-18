@@ -113,13 +113,42 @@ def context(db, pid, no, outline, budget=3000):
     query = json.dumps(outline, ensure_ascii=False)
     beliefs = sorted(prior["beliefs"], key=lambda b: (b["character"] in query, b["topic"] in query), reverse=True)
     events = list(reversed(prior["events"]))
+    # Reserve space for both kinds of evidence before spending spare budget.
+    # Keep the original ranking within each kind and return the same schema.
+    # A long list of beliefs must not starve all causal events (or vice versa).
+    ranked = {key: [{k: v for k, v in item.items() if k != "evidence"} for item in items]
+              for key, items in (("beliefs", beliefs), ("events", events))}
     chosen = {"beliefs": [], "events": []}
-    for key, items in (("beliefs", beliefs), ("events", events)):
-        for item in items:
-            compact = {k: v for k, v in item.items() if k != "evidence"}
-            chosen[key].append(compact)
-            if len(json.dumps(chosen, ensure_ascii=False)) > budget:
-                chosen[key].pop()
+    remaining = max(0, budget - len(json.dumps(chosen, ensure_ascii=False)))
+    selected = {key: set() for key in chosen}
+    sizes = {key: [len(json.dumps(item, ensure_ascii=False)) for item in items]
+             for key, items in ranked.items()}
+
+    def fill(key, allowance):
+        nonlocal remaining
+        for i, size in enumerate(sizes[key]):
+            if i in selected[key]:
+                continue
+            cost = size + (2 if selected[key] else 0)  # JSON list separator
+            if cost <= allowance and cost <= remaining:
+                selected[key].add(i)
+                allowance -= cost
+                remaining -= cost
+
+    share = remaining // 2
+    # If an affordable pair exists, keep at least one record of each kind,
+    # even when the shortest record on one side exceeds half the budget.
+    if all(sizes.values()):
+        min_belief, min_event = min(sizes["beliefs"]), min(sizes["events"])
+        if min_belief + min_event <= remaining:
+            share = max(min_belief, min(share, remaining - min_event))
+    event_share = remaining - share
+    fill("beliefs", share)
+    fill("events", event_share)
+    # Reuse capacity which one kind cannot fill; never pad or truncate records.
+    for key in chosen:
+        fill(key, remaining)
+        chosen[key] = [item for i, item in enumerate(ranked[key]) if i in selected[key]]
     return chosen
 
 
