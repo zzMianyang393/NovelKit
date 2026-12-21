@@ -1,0 +1,4 @@
+knowledge.sqlite3
+knowledge.sqlite3-*
+__pycache__/
+

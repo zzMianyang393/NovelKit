@@ -1,0 +1,154 @@
+[
+  {
+    "id": "S01",
+    "date": "2026-12-18",
+    "artifact": "完整交接包_2026-12-18(1).zip",
+    "locator": "chapter-spring-thunder-20261218/experiment-36-40/春雷不赊账_第36-40章_诊断与实验报告.md；original-practice/practice.db/craft_case；14部研读数据库",
+    "access": "已读取诊断及候选表；ZIP CRC正常；21个SQLite完整性检查通过",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S02",
+    "date": "2026-12-18",
+    "artifact": "NovelKit_专项研究检查点_2026-12-18.zip",
+    "locator": "research/research-record.md；research/replication-01/README.md、metrics.json、24篇blind样本、两份review记录；research/continuity-pilot/",
+    "access": "已取得压缩包，读研究记录、统计和四章对读；原24篇文件及评审文件存在；未重跑生成",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S03",
+    "date": "2026-12-18",
+    "artifact": "NovelKit_专项研究续接第02至05批_2026-12-18.zip",
+    "locator": "research/续接第02批.md、第03批.md、第04批.md、第05批.md；结尾段落对照_第04批.md",
+    "access": "四份实际包均读取，状态及跨单元观察",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S04",
+    "date": "2026-12-19",
+    "artifact": "NovelKit_专项研究续接第06、07批_2026-12-19.zip",
+    "locator": "research/未兑现事项反例_第06批.md；research/continuity-pilot/expectation-followup.md；续接第07批.md",
+    "access": "已读取；原八章的历史核证与反例",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S05",
+    "date": "2026-12-19",
+    "artifact": "NovelKit_第二阶段首批检查点_2026-12-19.zip",
+    "locator": "research/stage-02/候选条目索引.md；原文核查与阶段状态.md",
+    "access": "已读取；28源编号合并27主张",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S06",
+    "date": "2026-12-19",
+    "artifact": "NovelKit_第二阶段第02批检查点_2026-12-19.zip",
+    "locator": "research/stage-02/deletion-read/结尾删减对读.md；续接进度.md",
+    "access": "已读取；四个结尾删减变体，不是新盲评",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S07",
+    "date": "2026-12-19",
+    "artifact": "NovelKit_第二阶段第03、04批检查点_2026-12-19.zip",
+    "locator": "research/stage-02/reaction-read/群体反应与立威.md；payoff-read/命中与兑现.md",
+    "access": "已读取；原著U103—108观察",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S08",
+    "date": "2026-12-19",
+    "artifact": "NovelKit_第二阶段第05、06、07、08批检查点_2026-12-19.zip",
+    "locator": "counterplay-read/公开能力如何改变下一场.md；semifinal-read/四强对阵与新线索.md；sword-read/双剑与断剑.md；invitation-read/胜负之后的选择.md",
+    "access": "已读取；原著U109—116观察。第08批两库本轮完整性检查ok",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S09",
+    "date": "2026-12-20",
+    "artifact": "NovelKit_stage03_schedule_pilot.md；NovelKit_stage03_schedule_review.md",
+    "locator": "SP40-01日期对照、续场",
+    "access": "已读取全文及独立上下文审读",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S10",
+    "date": "2026-12-20",
+    "artifact": "NovelKit_stage03_motivation_check.md；NovelKit_stage03_payoff_check.md",
+    "locator": "撞期动机、后果和兑现",
+    "access": "已读取；后续修订不等于重新盲评",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S11",
+    "date": "2026-12-20",
+    "artifact": "NovelKit_stage03_wax_cost.md",
+    "locator": "WAX-01两场代价实验",
+    "access": "已读取；多因素混杂",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S12",
+    "date": "2026-12-21",
+    "artifact": "NovelKit_stage03_wax_choice.md",
+    "locator": "WAX-02发话人实验",
+    "access": "已读取；同一场景迭代",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S13",
+    "date": "2026-12-21",
+    "artifact": "NovelKit_stage03_r13_bridge.md；NovelKit_stage03_next_batches.md；NovelKit_stage03_r13_audition.md",
+    "locator": "桥市、试演、反事实复核",
+    "access": "已读取；保留失败及修订未复审状态",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S14",
+    "date": "2026-12-21",
+    "artifact": "NovelKit_stage03_r07_timing.md",
+    "locator": "电话和染坊限制告知时机",
+    "access": "已读取结果及共同修订记录",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S15",
+    "date": "2026-12-21",
+    "artifact": "NovelKit_stage03_r08_image.md",
+    "locator": "铜把手、接力意象回收",
+    "access": "已读取结果及共同修订记录",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S16",
+    "date": "2026-12-21",
+    "artifact": "NovelKit_stage03_parallel_batch.md；NovelKit_stage03_clue_action.md；NovelKit_stage03_results_and_open_questions.md",
+    "locator": "线索关联、行动两个方向",
+    "access": "已取得原始报告；关联性结论依据阶段汇总，行动依据单项报告",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S17",
+    "date": "2026-12-21",
+    "artifact": "NovelKit_stage03_r09_close.md",
+    "locator": "缝衣与粉笔步法表达对照",
+    "access": "已读取结果",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S18",
+    "date": "2026-12-21",
+    "artifact": "NovelKit_stage03_ch41_full_review.md；NovelKit_stage03_ch42_full_review.md；NovelKit_stage03_ch41_ch43_readthrough.md；NovelKit_stage03_results_and_open_questions.md",
+    "locator": "第41、42章足篇候选及43章两场",
+    "access": "已读取审读与阶段汇总；不公开正文，不将候选写成正式事实",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  },
+  {
+    "id": "S19",
+    "date": "2026-12-18—19",
+    "artifact": "本项目聊天模式研究01—13",
+    "locator": "当前对话可见的研究10—13正文及前期摘要",
+    "access": "聊天原始研究01—09部分全文/逐字输入不齐；10—13为本对话探索，不冒充工作区已复验材料",
+    "publication": "仅索引与概括；原始材料留私有工作区"
+  }
+]

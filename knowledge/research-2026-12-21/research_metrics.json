@@ -1,0 +1,271 @@
+{
+  "snapshot_date": "2026-12-21",
+  "timezone": "Asia/Shanghai",
+  "source_archive_integrity": {
+    "handoff_zip_entries": 1319,
+    "handoff_sqlite_checked": 21,
+    "handoff_sqlite_ok": 21,
+    "latest_checkpoint_sqlite_checked": 2,
+    "latest_checkpoint_sqlite_ok": 2,
+    "note": "本轮只读核验CRC及SQLite integrity_check，不代表语义正确"
+  },
+  "study": {
+    "planned_books": 14,
+    "planned_units": 9423,
+    "normalized_characters_historical_plan": 77630841,
+    "ntxs_production_historical": {
+      "units": 108,
+      "formal": 95,
+      "legacy": 13
+    },
+    "ntxs_repair_2026_12_19": {
+      "units": 116,
+      "total": 979,
+      "formal": 103,
+      "legacy": 13,
+      "candidates": 240,
+      "audits": 240,
+      "extra_audits": 16,
+      "phase_reviews": 29
+    },
+    "fanren_historical": {
+      "units": 32,
+      "total": 819,
+      "formal": 28,
+      "legacy": 4
+    },
+    "remaining_books": "历史快照12部零单元；未重新统计最新完整14库，不加总修复与生产",
+    "source_ids": [
+      "S01",
+      "S02",
+      "S08",
+      "S18"
+    ]
+  },
+  "original": {
+    "formal_chapters": 40,
+    "formal_han_characters": 128142,
+    "story_states": 40,
+    "event_records": 288,
+    "character_knowledge_records": 161,
+    "source_ids": [
+      "S01",
+      "S03",
+      "S09",
+      "S18"
+    ],
+    "candidate_chapters": [
+      {
+        "chapter": 41,
+        "final_candidate_han": 3105,
+        "earlier_reviewed_version_han": 3107,
+        "earlier_ai_scores": [
+          {
+            "editor": 84,
+            "reader": 88
+          },
+          {
+            "editor": 86,
+            "reader": 89
+          }
+        ],
+        "final_version_re_reviewed": false
+      },
+      {
+        "chapter": 42,
+        "final_candidate_han": 3026,
+        "final_version_re_reviewed": false
+      },
+      {
+        "chapter": 43,
+        "scenes": 2,
+        "first_scene_han": 1028,
+        "full_chapter": false
+      }
+    ],
+    "new_formal_chapters": 0
+  },
+  "memory_replication": {
+    "pairs": 12,
+    "samples": 24,
+    "genres": [
+      "修仙",
+      "感情利益",
+      "悬疑",
+      "幻想"
+    ],
+    "reviewers": 2,
+    "reviewer1": {
+      "organized": 8,
+      "ordinary": 3,
+      "tie": 1
+    },
+    "reviewer2": {
+      "organized": 8,
+      "ordinary": 3,
+      "tie": 1
+    },
+    "pair_agreement": 9,
+    "consensus_organized": 7,
+    "consensus_ordinary": 2,
+    "disagreement": 3,
+    "input_mean_chars": {
+      "ordinary": 187.75,
+      "organized": 207.75
+    },
+    "output_mean_han": {
+      "ordinary": 450.3333333333,
+      "organized": 430.6666666667
+    },
+    "by_pair": {
+      "R3": [
+        "B",
+        "B"
+      ],
+      "S3": [
+        "A",
+        "A"
+      ],
+      "R2": [
+        "B",
+        "A"
+      ],
+      "F3": [
+        "B",
+        "B"
+      ],
+      "X3": [
+        "B",
+        "B"
+      ],
+      "S1": [
+        "A",
+        "tie"
+      ],
+      "X2": [
+        "B",
+        "B"
+      ],
+      "F1": [
+        "tie",
+        "B"
+      ],
+      "S2": [
+        "B",
+        "B"
+      ],
+      "R1": [
+        "B",
+        "B"
+      ],
+      "F2": [
+        "B",
+        "B"
+      ],
+      "X1": [
+        "A",
+        "A"
+      ]
+    },
+    "token_usage": null,
+    "limits": "生成上下文与条件绑定、长度有差异；两位同系统AI评审相关测量；无真人跨模型数据",
+    "source_ids": [
+      "S02"
+    ]
+  },
+  "continuity_pilot": {
+    "pairs_of_branches": 1,
+    "chapters_per_branch": 4,
+    "total_chapters": 8,
+    "cut_variants": 4,
+    "reader_preference_independently_verified": false,
+    "limits": "生成代理保留前章，剧情分岔，已知组别对读，不能归因记忆格式",
+    "source_ids": [
+      "S02",
+      "S04",
+      "S05",
+      "S06"
+    ]
+  },
+  "stage2_replication": {
+    "pairs": 10,
+    "samples": 20,
+    "reviews_per_pair": 2,
+    "source_ids": [
+      "S14",
+      "S15",
+      "S16",
+      "S17",
+      "S18"
+    ],
+    "by_topic": [
+      {
+        "topic": "告知限制时机",
+        "pairs": 2,
+        "outcome": "两对均更早预判失败；电话2偏提前、染坊各1"
+      },
+      {
+        "topic": "意象回收",
+        "pairs": 2,
+        "outcome": "把手两位偏蓝布；接力两位偏普通表达，续读持平"
+      },
+      {
+        "topic": "线索关联",
+        "pairs": 2,
+        "outcome": "两对均各1偏主角/亲人"
+      },
+      {
+        "topic": "线索后行动",
+        "pairs": 2,
+        "outcome": "两对均偏行动版推进；戏单续读2偏行动，收条1偏行动1平"
+      },
+      {
+        "topic": "人物表达",
+        "pairs": 2,
+        "outcome": "两对普通对白更受喜欢；各1偏普通续读、1平，无特殊版续读胜"
+      }
+    ],
+    "limits": "同系统隔离AI审读；全部历史01—09原样未恢复；以专项原始报告与阶段汇总为据，非真人盲评"
+  },
+  "stage3_explorations": [
+    {
+      "id": "SP40-01",
+      "date": "2026-12-20",
+      "result": "两个241汉字，一字日期；2偏撞期但有巧合疑问",
+      "source": "S09"
+    },
+    {
+      "id": "SP40-motivation",
+      "result": "增一句计划说明，1偏补句1偏原文",
+      "source": "S10"
+    },
+    {
+      "id": "WAX-01",
+      "result": "2偏选择产生代价版，多变量",
+      "source": "S11"
+    },
+    {
+      "id": "WAX-02",
+      "result": "2略偏本人先提，同场迭代",
+      "source": "S12"
+    },
+    {
+      "id": "R13-BRIDGE",
+      "result": "1:1偏好，借钱/缓缴等规则未明",
+      "source": "S13"
+    },
+    {
+      "id": "R13-AUDITION",
+      "result": "2偏主动换位，但动作和理由冲突",
+      "source": "S13"
+    }
+  ],
+  "approved_new_experiences": 0,
+  "actual_provider_token_usage": null,
+  "limitations": [
+    "12月18日和19日为检查点快照，不是实时数据库；12月20—21日结论依据已恢复报告",
+    "没有把聊天原始样本的缺口补写成历史原稿",
+    "未做新创作、真人评审、跨模型实验、服务器部署或修改正式库；仅知识整理",
+    "未覆盖12月18日之前全部历史研究"
+  ]
+}
