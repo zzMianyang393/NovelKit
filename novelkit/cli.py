@@ -282,7 +282,7 @@ def cmd_brief(args) -> int:
 def cmd_search(args) -> int:
     cfg, db, pid, p, _ = _ctx(args)
     hits = search(db, pid, args.query, k=args.limit, before_chapter=args.before)
-    if not hits:
+    if not hits and not args.before:
         hits = search_simple(db, pid, args.query, args.limit)
     if not hits:
         print("没有找到相关内容。")

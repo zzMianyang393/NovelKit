@@ -293,6 +293,10 @@ def build_context(db: DB, pid: int, no: int, cfg: dict, project=None) -> dict:
     for x in (o.get("foreshadow_payoff") or []):
         forced.add(str(x).strip())
     fs_lines = []
+    def requested(f):
+        return f["code"] in forced or f["title"] in forced or any(f["title"] and f["title"] in x for x in forced)
+    # Explicitly requested open threads should not be buried below unrelated high-importance threads.
+    fs_rows.sort(key=lambda f: not requested(f))
     for f in fs_rows[:12]:
         clues = DB.jloads(f["clues"], [])
         last = clues[-1] if clues else None
@@ -302,7 +306,7 @@ def build_context(db: DB, pid: int, no: int, cfg: dict, project=None) -> dict:
             line += f"\n  埋设：{truncate(f['detail'], 100)}"
         if last and not (f["detail"] and str(last.get("text") or "")[:16] == f["detail"][:16]):
             line += f"\n  最近线索（第{last.get('ch')}章）：{truncate(str(last.get('text')), 90)}"
-        if forced and (f["code"] in forced or f["title"] in forced or any(f["title"] and f["title"] in x for x in forced)):
+        if requested(f):
             line += "\n  ★ 本章必须推进或回收"
         if f["planned_payoff"]:
             line += f"\n  计划第{f['planned_payoff']}章回收"
@@ -313,12 +317,9 @@ def build_context(db: DB, pid: int, no: int, cfg: dict, project=None) -> dict:
     sec["foreshadow"] = "\n".join(fs_lines)
 
     # 8 历史片段
-    hits = search(db, pid, qtext, kinds=["chapter", "summary"], k=k + 3, before_chapter=max(1, no - 1),
-                  exclude_labels=[f"第{no}章 {ch['title']}" if ch else ""])
-    # 同一章同时命中摘要与正文时只保留信息量更大的正文，避免重复占预算
-    ch_hit = {h["chapter_no"] for h in hits if h["kind"] == "chapter"}
-    hits = [h for h in hits if not (h["kind"] == "summary" and h["chapter_no"] in ch_hit)]
-    sec["history"] = render_hits(hits[:k], 300)
+    hits = search(db, pid, qtext, kinds=["chapter", "summary"], k=k, before_chapter=max(1, no - 1),
+                  exclude_labels=[f"第{no}章 {ch['title']}" if ch else ""], diverse_chapters=True)
+    sec["history"] = render_hits(hits, 300)
 
     # 预算裁剪
     sec = _fit(sec, budget)

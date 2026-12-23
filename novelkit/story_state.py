@@ -7,6 +7,7 @@ from . import expectations
 from .workflow import digest
 from .db import text_digest
 from .llm import OpenAICompat
+from .memory import lexical_scores
 
 
 class StoryError(ValueError):
@@ -211,13 +212,40 @@ def quarantine_event(db, pid, event_id, version, reason):
         return {"status": "quarantined", **result}
 
 
+def _outline_terms(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for child in value.values():
+            yield from _outline_terms(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _outline_terms(child)
+
+
+def _rank_events(prior, outline, beliefs):
+    recent = list(reversed(prior["events"]))
+    query = " ".join(_outline_terms(outline))
+    scores = lexical_scores(query, [e["description"] for e in recent], limit=96)
+    direct = [e for score, e in sorted(zip(scores, recent), key=lambda item: -item[0]) if score > 0]
+    by_id = {e["id"]: e for e in recent}
+    # Retain near context, then surface a small number of valid causal anchors.
+    anchors = [ref for e in direct[:3] for ref in e["causes"]]
+    anchors += [b["event_id"] for b in beliefs if b["character"] in query and b["topic"] in query][:3]
+    ordered = direct[:2] + recent[:1] + [by_id[ref] for ref in anchors if ref in by_id] + direct[2:] + recent
+    unique = {}
+    for event in ordered:
+        unique.setdefault(event["id"], event)
+    return list(unique.values())
+
+
 def context(db, pid, no, outline, budget=3000):
     if not 0 <= budget <= 12000:
         raise StoryError("story_context_chars 超出范围")
     prior = history(db, pid, no)
     query = json.dumps(outline, ensure_ascii=False)
     beliefs = sorted(prior["beliefs"], key=lambda b: (b["character"] in query, b["topic"] in query), reverse=True)
-    events = list(reversed(prior["events"]))
+    events = _rank_events(prior, outline, beliefs)
     # Reserve space for both kinds of evidence before spending spare budget.
     # Keep the original ranking within each kind and return the same schema.
     # A long list of beliefs must not starve all causal events (or vice versa).

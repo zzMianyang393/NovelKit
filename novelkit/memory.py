@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 
 from .db import DB, now
@@ -131,12 +132,73 @@ def foreshadow_before(row, no: int) -> dict | None:
     return r
 
 
+def lexical_scores(query: str, texts: list[str], limit: int = 24) -> list[float]:
+    """Weighted lexical coverage within the supplied eligible corpus, not global FTS stats."""
+    terms = set(query_tokens(query, limit))
+    if not terms:
+        return [0.0] * len(texts)
+    normalized = [(body or "").casefold() for body in texts]
+    matches = [{t for t in terms if t in body} for body in normalized]
+    counts = {t: 0 for t in terms}
+    for found in matches:
+        for t in found:
+            counts[t] += 1
+    weights = {t: 1 + math.log((len(texts) + 1) / (counts[t] + 1)) for t in terms}
+    total = sum(weights[t] for t in sorted(terms))
+    return [sum(weights[t] for t in sorted(found)) / total for found in matches]
+
+
+def _historical_search(db, pid, query, kinds, k, no, exclude_labels, diverse_chapters):
+    # Project mutable foreshadow records before candidate selection. A global FTS
+    # shortlist can otherwise hide valid old clues behind hundreds of future matches.
+    sql = "SELECT * FROM chunk WHERE project_id=? AND kind<>'foreshadow' AND (chapter_no=0 OR chapter_no<?)"
+    args = [pid, no]
+    if kinds:
+        sql += " AND kind IN (%s)" % ",".join("?" * len(kinds))
+        args.extend(kinds)
+    rows = [dict(r) for r in db.q(sql, args)]
+    if not kinds or "foreshadow" in kinds:
+        for source in db.q("SELECT * FROM foreshadow WHERE project_id=? AND planted_chapter<?", (pid, no)):
+            fs = foreshadow_before(source, no)
+            if fs is not None:
+                rows.append(dict(kind="foreshadow", ref_id=fs["id"], chapter_no=fs["planted_chapter"],
+                                 label=f"伏笔·{fs['code']} {fs['title']}",
+                                 text=f"{fs['title']}：{fs['detail']} 线索：{fs['clues']}", status=fs["status"]))
+    excluded = set(exclude_labels or [])
+    rows = [r for r in rows if r["label"] not in excluded]
+    scored = []
+    for r, cov in zip(rows, lexical_scores(query, [r["text"] for r in rows])):
+        if cov > 0:
+            hit = {key: r[key] for key in ("kind", "ref_id", "chapter_no", "label", "text")}
+            if "status" in r:
+                hit["status"] = r["status"]
+            score = 3 * cov + KIND_WEIGHT.get(r["kind"], 0.8)
+            hit["score"] = round(score, 3)
+            scored.append((score, hit))
+    scored.sort(key=lambda item: (-item[0], item[1]["chapter_no"], item[1]["kind"], item[1]["ref_id"], item[1]["label"]))
+    hits = [hit for _, hit in scored]
+    if diverse_chapters:
+        # Diversify before applying k, not after an arbitrary shortlist.
+        distinct, extra, seen = [], [], set()
+        for hit in hits:
+            if hit["chapter_no"] not in seen:
+                distinct.append(hit)
+                seen.add(hit["chapter_no"])
+            elif hit["kind"] != "summary":
+                extra.append(hit)
+        hits = distinct + extra
+    return hits[:max(0, k)]
+
+
 def search(db: DB, pid: int, query: str, kinds: list[str] | None = None, k: int = 8,
-           before_chapter: int | None = None, exclude_labels: list[str] | None = None) -> list[dict]:
-    """检索历史记忆。中文用二元组切分后走 FTS5，再按覆盖率+重要性重排。"""
+           before_chapter: int | None = None, exclude_labels: list[str] | None = None,
+           *, diverse_chapters: bool = False) -> list[dict]:
+    """历史检索先限定章节再排序；无章节限制时沿用 FTS5。"""
     query = (query or "").strip()
-    if not query:
+    if not query or k <= 0:
         return []
+    if before_chapter:
+        return _historical_search(db, pid, query, kinds, k, before_chapter, exclude_labels, diverse_chapters)
     match = fts_query(query, 24)
     if not match:
         return []
@@ -146,21 +208,11 @@ def search(db: DB, pid: int, query: str, kinds: list[str] | None = None, k: int 
     if kinds:
         sql += " AND c.kind IN (%s)" % ",".join("?" * len(kinds))
         args += kinds
-    if before_chapter:
-        sql += " AND (c.chapter_no = 0 OR c.chapter_no < ?)"
-        args.append(before_chapter)
     sql += " ORDER BY s LIMIT 200"
     rows = db.q(sql, args)
     qtoks = set(query_tokens(query, 24))
     scored = []
     for i, r in enumerate(rows):
-        if before_chapter is not None and r["kind"] == "foreshadow":
-            source = db.one("SELECT * FROM foreshadow WHERE project_id=? AND id=?", (pid, r["ref_id"]))
-            fs = foreshadow_before(source, before_chapter) if source else None
-            if not fs:
-                continue
-            r = dict(r)
-            r["text"] = f"{fs['title']}：{fs['detail']} 线索：{fs['clues']}"
         text = r["text"] or ""
         cov = sum(1 for t in qtoks if t in text) / max(1, len(qtoks))
         if cov <= 0:
@@ -226,6 +278,8 @@ def render_hits(hits: list[dict], width: int = 260) -> str:
         head = f"[{h['kind']}] {h['label']}"
         if h["chapter_no"]:
             head += f"（第{h['chapter_no']}章）"
+        if h.get("status"):
+            head += f" [{h['status']}]"
         body = re.sub(r"\s+", " ", h["text"] or "")
         lines.append(f"{head}\n{truncate(body, width)}")
     return "\n".join(lines)
