@@ -187,8 +187,11 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
             ctx = dict(ctx, min_words=minimum)
         effort = creative_policy.select(w, ctx.get("outline", {}), no)
         budgets = creative_policy.budgets(w, effort)
-        query = json.dumps(ctx.get("outline", {}), ensure_ascii=False) + " " + str(project.get("genre", ""))
-        references = craft_memory.retrieve(db, pid, no, query, int(w.get("craft_case_limit", 4)), budgets["craft_context_chars"])
+        situation = json.dumps(ctx.get("outline", {}), ensure_ascii=False)
+        genre = str(project.get("genre", "") or "")
+        query = situation + " " + genre
+        references = craft_memory.retrieve(db, pid, no, query, int(w.get("craft_case_limit", 4)), budgets["craft_context_chars"],
+                                           genre=genre, situation=situation)
         extra += craft_memory.render(references)
         use_state = story_state.enabled(cfg, llm, "story_state_v2")
         prior = story_state.context(db, pid, no, ctx.get("outline", {}), budgets["story_context_chars"]) if use_state else {"events": [], "beliefs": []}

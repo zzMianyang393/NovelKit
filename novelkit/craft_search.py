@@ -5,6 +5,7 @@ import json
 import re
 
 from .db import text_digest
+from .craft_scope import applies
 
 
 def terms(text):
@@ -14,13 +15,14 @@ def terms(text):
     return words
 
 
-def retrieve(db, pid, no, query, limit=4, budget=2400):
+def retrieve(db, pid, no, query, limit=4, budget=2400, *, genre="", situation=None):
     if type(limit) is not int or type(budget) is not int or not 0 <= limit <= 10 or not 0 <= budget <= 8000:
         raise ValueError("创作知识检索预算无效")
     if budget < 2 or not db.val("SELECT 1 FROM sqlite_master WHERE type='table' AND name='craft_case'"):
         return []
     # Exclude unapproved and future records before loading JSON. Existing databases need no migration.
     rows = db.q("SELECT id,kind,payload,chapter_no,version_hash FROM craft_case WHERE project_id=? AND status='approved' AND chapter_no<? ORDER BY id DESC", (pid, no))
+    situation = query if situation is None else situation
     q, lower = terms(query), query.lower()
     profiles, ranked = [], []
     for row in rows:
@@ -30,7 +32,10 @@ def retrieve(db, pid, no, query, limit=4, budget=2400):
         if row["kind"] == "profile":
             profiles.append((row, data))
             continue
-        score = 3 * sum(t.lower() in lower for t in data["tags"]) + len(q & terms(data["situation"] + " " + " ".join(data["tags"])))
+        if not applies(data, genre, situation):
+            continue
+        trigger_hits = sum(t in situation.casefold() for t in data.get("scope", {}).get("triggers", []))
+        score = 5 * trigger_hits + 3 * sum(t.lower() in lower for t in data["tags"]) + len(q & terms(data["situation"] + " " + " ".join(data["tags"])))
         if score:
             ranked.append((score, row["id"], row, data))
     ranked.sort(key=lambda item: (-item[0], -item[1]))

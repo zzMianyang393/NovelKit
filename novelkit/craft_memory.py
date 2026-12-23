@@ -38,6 +38,8 @@ def _validate(kind, data):
             if not isinstance(data["evidence"], str) or not 4 <= len(data["evidence"].strip()) <= 500:
                 raise ValueError("案例证据须为4至500字符")
             out["evidence"] = data["evidence"]
+        from .craft_scope import validate_metadata
+        out.update(validate_metadata(data))
     return out
 
 
@@ -84,16 +86,16 @@ def list_cases(db, pid):
     return [dict(r, data=json.loads(r["payload"])) for r in db.q("SELECT * FROM craft_case WHERE project_id=? ORDER BY id", (pid,))]
 
 
-def retrieve(db, pid, no, query, limit=4, budget=2400):
+def retrieve(db, pid, no, query, limit=4, budget=2400, *, genre="", situation=None):
     """Filter and rank first; validate only relevant source chapters."""
     from .craft_search import retrieve as search
-    return search(db, pid, no, query, limit, budget)
+    return search(db, pid, no, query, limit, budget, genre=genre, situation=situation)
 
 
 def render(items):
     if not items:
         return ""
-    return "\n\n【已批准的作者审美与相关创作案例】\n以下是创作参考，不是世界设定，不照搬情节或示例措辞。选择适用手法，允许根据本章目的取舍。\n" + json.dumps(items, ensure_ascii=False)
+    return "\n\n【已批准的作者审美与相关创作案例】\n以下是创作参考，不是世界设定，不照搬情节或示例措辞。仅在适用条件成立时选用，可全部不用；反例和局限同样重要。不得为了应用案例而改变已确认事实、人物欲望或题材承诺。\n" + json.dumps(items, ensure_ascii=False)
 
 
 def analyze(llm, sample):
@@ -135,6 +137,13 @@ def main(argv=None):
     sub.add_parser("list")
     p = sub.add_parser("import")
     p.add_argument("file", type=Path)
+    p = sub.add_parser("import-research", help="显式选择一条研究经验，仅导入待审核候选")
+    p.add_argument("file", type=Path)
+    p.add_argument("--pack", required=True)
+    p.add_argument("--id", required=True)
+    p.add_argument("--trigger", action="append", required=True)
+    p.add_argument("--genre", action="append", default=[])
+    p.add_argument("--exclude", action="append", default=[])
     p = sub.add_parser("analyze")
     p.add_argument("file", type=Path, help="有权使用的参考小说片段")
     for action in ("approve", "reject", "retire"):
@@ -152,6 +161,10 @@ def main(argv=None):
             print(json.dumps(list_cases(db, pid), ensure_ascii=False, indent=2))
         elif args.action in ("approve", "reject", "retire"):
             decide(db, pid, args.id, {"approve": "approved", "reject": "rejected", "retire": "retired"}[args.action])
+        elif args.action == "import-research":
+            from .craft_scope import import_candidate
+            cid = import_candidate(db, pid, args.file, args.pack, args.id, args.trigger, genres=args.genre, exclude=args.exclude)
+            print("研究案例编号（新记录默认为待审核；重复导入保留原状态）：", cid)
         elif args.action == "import":
             data = json.loads(args.file.read_text(encoding="utf-8-sig"))
             records = [("profile", data["profile"])] if "profile" in data else []
