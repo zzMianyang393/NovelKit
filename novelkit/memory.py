@@ -1,6 +1,7 @@
 """记忆检索层：索引正文/档案/事件/伏笔，支持中文子串式检索与排序。"""
 from __future__ import annotations
 
+import json
 import re
 
 from .db import DB, now
@@ -110,6 +111,26 @@ def _character_blob(r) -> str:
     return "｜".join(parts)
 
 
+def foreshadow_before(row, no: int) -> dict | None:
+    """Project dated clues and payoff into the beginning of chapter no."""
+    r = dict(row)
+    planted = int(r["planted_chapter"] or 0)
+    if planted >= no:
+        return None
+    raw = DB.jloads(r["clues"], [])
+    clues = [c for c in raw if isinstance(c, dict) and type(c.get("ch")) is int
+             and 0 <= c["ch"] < no] if isinstance(raw, list) else []
+    clues.sort(key=lambda c: c["ch"])
+    r["clues"] = json.dumps(clues, ensure_ascii=False)
+    payoff = int(r["payoff_chapter"] or 0)
+    if r["status"] == "resolved" and payoff >= no:
+        r["status"] = "open"
+        r["payoff_chapter"], r["payoff_note"] = 0, ""
+    if r["status"] in ("open", "reinforced"):
+        r["status"] = "reinforced" if any(c["ch"] > planted for c in clues) else "open"
+    return r
+
+
 def search(db: DB, pid: int, query: str, kinds: list[str] | None = None, k: int = 8,
            before_chapter: int | None = None, exclude_labels: list[str] | None = None) -> list[dict]:
     """检索历史记忆。中文用二元组切分后走 FTS5，再按覆盖率+重要性重排。"""
@@ -133,6 +154,13 @@ def search(db: DB, pid: int, query: str, kinds: list[str] | None = None, k: int 
     qtoks = set(query_tokens(query, 24))
     scored = []
     for i, r in enumerate(rows):
+        if before_chapter is not None and r["kind"] == "foreshadow":
+            source = db.one("SELECT * FROM foreshadow WHERE project_id=? AND id=?", (pid, r["ref_id"]))
+            fs = foreshadow_before(source, before_chapter) if source else None
+            if not fs:
+                continue
+            r = dict(r)
+            r["text"] = f"{fs['title']}：{fs['detail']} 线索：{fs['clues']}"
         text = r["text"] or ""
         cov = sum(1 for t in qtoks if t in text) / max(1, len(qtoks))
         if cov <= 0:

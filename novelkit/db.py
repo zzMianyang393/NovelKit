@@ -112,6 +112,19 @@ MIGRATIONS: list[tuple[int, "str | Callable[[sqlite3.Connection], None]"]] = [
     CREATE INDEX IF NOT EXISTS idx_note_status ON note(project_id, status, chapter_no)"""),
     # v4：正文版本哈希、抽取状态、抽取原文快照与摘要过期标记
     (4, _migrate_v4),
+    # v5: Preserve relation snapshots at their recorded chapter, not invented earlier dates.
+    (5, """CREATE TABLE IF NOT EXISTS relation_history (
+        project_id INTEGER NOT NULL,
+        a_id INTEGER NOT NULL,
+        b_id INTEGER NOT NULL,
+        chapter_no INTEGER NOT NULL,
+        kind TEXT DEFAULT '',
+        strength INTEGER DEFAULT 5,
+        note TEXT DEFAULT '',
+        PRIMARY KEY(project_id, a_id, b_id, chapter_no)
+    );
+    INSERT OR IGNORE INTO relation_history(project_id,a_id,b_id,chapter_no,kind,strength,note)
+    SELECT project_id,a_id,b_id,COALESCE(chapter_no,0),kind,strength,note FROM relation ORDER BY id"""),
 ]
 CURRENT_VERSION = max([1] + [v for v, _ in MIGRATIONS])
 

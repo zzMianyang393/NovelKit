@@ -345,7 +345,7 @@ class Batch1ReliabilityTests(unittest.TestCase):
         # 打开时自动迁到 v4，并正确识别第 1 章 done、第 2 章 pending
         ldb = DB(legacy_path)
         try:
-            self.assertEqual(ldb.user_version, 4)
+            self.assertEqual(ldb.user_version, 5)
             self.assertEqual(pending_extract_chapters(ldb, 1), [2])
             self.assertEqual(pipeline.next_chapter_no(ldb, 1), 2)
             ch1 = ldb.one("SELECT extract_status, text_hash, extracted_hash FROM chapter WHERE project_id=1 AND no=1")

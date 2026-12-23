@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from .db import DB
-from .knowledge import open_foreshadows
+from .knowledge import open_foreshadows, relations_before
 from .memory import character_state_at, render_hits, search
 from .prompts import render_tone
 from .textutil import truncate
@@ -122,13 +122,7 @@ def _profile(db: DB, pid: int, row, no: int, persona_map: dict | None = None) ->
         if cur:
             tag = "初始设定" if st["chapter_no"] == 0 else f"第{st['chapter_no']}章末"
             parts.append(f"  {tag}：" + "；".join(cur))
-    rels = db.q("""SELECT r.*, a.name AS an, b.name AS bn,
-                          a.first_chapter AS afc, b.first_chapter AS bfc
-                   FROM relation r
-                   JOIN character a ON a.id=r.a_id JOIN character b ON b.id=r.b_id
-                   WHERE r.project_id=? AND (r.a_id=? OR r.b_id=?)
-                   ORDER BY r.strength DESC LIMIT 8""",
-                (pid, row["id"], row["id"]))
+    rels = relations_before(db, pid, row["id"], no)
     if rels:
         grouped: dict[str, list[str]] = {}
         for r in rels:

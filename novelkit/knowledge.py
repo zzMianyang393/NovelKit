@@ -6,7 +6,7 @@ import re
 
 from .db import DB, now, text_digest
 from . import insight, revisions
-from .memory import drop_chunk, index_chunk, _character_blob
+from .memory import drop_chunk, index_chunk, _character_blob, foreshadow_before
 from .textutil import clean, truncate, word_count
 
 WORLD_CATS = {"location", "faction", "item", "rule", "concept", "event", "creature", "org"}
@@ -235,19 +235,53 @@ def add_relation(db: DB, pid: int, a: str, b: str, kind: str, strength: int,
     if not ra or not rb or ra["id"] == rb["id"]:
         return
     aid, bid = sorted((ra["id"], rb["id"]))
-    # 一对人只留一条关系：kind 是会变的（"师徒"会变成"师徒（已故，债没还完）"），
-    # 拿 kind 当判重键会越写越多，同一对人重复出现在上下文里。
-    row = db.one("SELECT * FROM relation WHERE project_id=? AND a_id=? AND b_id=? ORDER BY id LIMIT 1",
-                 (pid, aid, bid))
-    if row:
-        db.ex("UPDATE relation SET kind=?, strength=?, note=?, chapter_no=? WHERE id=?",
-              (kind or row["kind"] or "关联", max(1, min(10, int(strength or 5))),
-               note or row["note"], chapter_no, row["id"]))
+    # Retain the existing latest-state projection for old reports and graph tools.
+    # A legacy snapshot can establish only its recorded chapter.
+    db.ex("""INSERT OR IGNORE INTO relation_history(project_id,a_id,b_id,chapter_no,kind,strength,note)
+             SELECT project_id,a_id,b_id,COALESCE(chapter_no,0),kind,strength,note FROM relation
+             WHERE project_id=? AND a_id=? AND b_id=? ORDER BY id""", (pid, aid, bid))
+    prior = db.one("""SELECT * FROM relation_history WHERE project_id=? AND a_id=? AND b_id=?
+                   AND chapter_no<=? ORDER BY chapter_no DESC LIMIT 1""", (pid, aid, bid, chapter_no))
+    db.ex("""INSERT INTO relation_history(project_id,a_id,b_id,chapter_no,kind,strength,note)
+             VALUES(?,?,?,?,?,?,?) ON CONFLICT(project_id,a_id,b_id,chapter_no)
+             DO UPDATE SET kind=excluded.kind,strength=excluded.strength,note=excluded.note""",
+          (pid, aid, bid, chapter_no, kind or (prior["kind"] if prior else "") or "关联",
+           max(1, min(10, int(strength or 5))), note or (prior["note"] if prior else "")))
+    _sync_relation(db, pid, aid, bid)
+
+
+def _sync_relation(db: DB, pid: int, aid: int, bid: int) -> None:
+    latest = db.one("""SELECT * FROM relation_history WHERE project_id=? AND a_id=? AND b_id=?
+                    ORDER BY chapter_no DESC LIMIT 1""", (pid, aid, bid))
+    rows = db.q("SELECT id FROM relation WHERE project_id=? AND a_id=? AND b_id=? ORDER BY id", (pid, aid, bid))
+    if not latest:
+        db.ex("DELETE FROM relation WHERE project_id=? AND a_id=? AND b_id=?", (pid, aid, bid))
+        return
+    if rows:
         db.ex("DELETE FROM relation WHERE project_id=? AND a_id=? AND b_id=? AND id<>?",
-              (pid, aid, bid, row["id"]))
+              (pid, aid, bid, rows[0]["id"]))
+        db.ex("UPDATE relation SET kind=?,strength=?,note=?,chapter_no=? WHERE id=?",
+              (latest["kind"], latest["strength"], latest["note"], latest["chapter_no"], rows[0]["id"]))
     else:
         db.ex("INSERT INTO relation(project_id,a_id,b_id,kind,strength,note,chapter_no) VALUES(?,?,?,?,?,?,?)",
-              (pid, aid, bid, kind or "关联", max(1, min(10, int(strength or 5))), note, chapter_no))
+              (pid, aid, bid, latest["kind"], latest["strength"], latest["note"], latest["chapter_no"]))
+
+
+def relations_before(db: DB, pid: int, cid: int, no: int) -> list:
+    """Latest known relationship before chapter no; omit unrecoverable legacy history."""
+    if db.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='relation_history'"):
+        source = """SELECT project_id,a_id,b_id,chapter_no,kind,strength,note FROM relation_history
+                    UNION ALL SELECT r.project_id,r.a_id,r.b_id,COALESCE(r.chapter_no,0),r.kind,r.strength,r.note
+                    FROM relation r WHERE NOT EXISTS (SELECT 1 FROM relation_history h
+                        WHERE h.project_id=r.project_id AND h.a_id=r.a_id AND h.b_id=r.b_id)"""
+    else:
+        source = "SELECT project_id,a_id,b_id,COALESCE(chapter_no,0) AS chapter_no,kind,strength,note FROM relation"
+    return db.q(f"""WITH history AS ({source}), ranked AS (
+                       SELECT *,ROW_NUMBER() OVER (PARTITION BY a_id,b_id ORDER BY chapter_no DESC,kind) AS rn
+                       FROM history WHERE project_id=? AND (a_id=? OR b_id=?) AND chapter_no<?)
+                   SELECT r.*,a.name AS an,b.name AS bn,a.first_chapter AS afc,b.first_chapter AS bfc
+                   FROM ranked r JOIN character a ON a.id=r.a_id JOIN character b ON b.id=r.b_id
+                   WHERE r.rn=1 ORDER BY r.strength DESC,r.a_id,r.b_id LIMIT 8""", (pid, cid, cid, no))
 
 
 # ---------------- 世界观 ----------------
@@ -392,13 +426,13 @@ def resolve_foreshadow(db: DB, pid: int, code: str, title: str, note: str, chapt
 
 
 def open_foreshadows(db: DB, pid: int, before_chapter: int | None = None) -> list:
-    sql = "SELECT * FROM foreshadow WHERE project_id=? AND status IN ('open','reinforced')"
-    args: list = [pid]
-    if before_chapter:
-        sql += " AND planted_chapter <= ?"
-        args.append(before_chapter)
-    sql += " ORDER BY importance DESC, planted_chapter"
-    return db.q(sql, args)
+    if before_chapter is None:
+        return db.q("SELECT * FROM foreshadow WHERE project_id=? AND status IN ('open','reinforced') "
+                    "ORDER BY importance DESC, planted_chapter", (pid,))
+    rows = db.q("SELECT * FROM foreshadow WHERE project_id=? AND planted_chapter<? "
+                "ORDER BY importance DESC, planted_chapter", (pid, before_chapter))
+    historical = [foreshadow_before(r, before_chapter) for r in rows]
+    return [r for r in historical if r and r["status"] in ("open", "reinforced")]
 
 
 # ---------------- 章节应用 / 回滚 ----------------
@@ -745,6 +779,13 @@ def _clear_chapter_derived(db: DB, pid: int, no: int) -> tuple[dict, set[int], s
             db.ex("UPDATE foreshadow SET clues=?, status=? WHERE id=?",
                   (json.dumps(new_clues, ensure_ascii=False), st, r["id"]))
 
+    pairs = db.q("""SELECT a_id,b_id FROM relation_history WHERE project_id=? AND chapter_no=?
+                   UNION SELECT a_id,b_id FROM relation WHERE project_id=? AND chapter_no=?""",
+                 (pid, no, pid, no))
+    db.ex("DELETE FROM relation_history WHERE project_id=? AND chapter_no=?", (pid, no))
+    for pair in pairs:
+        _sync_relation(db, pid, pair["a_id"], pair["b_id"])
+    stats["relations"] = len(pairs)
     stats["metrics"] = insight.revert_metrics(db, pid, no)
     st_rows = db.q("SELECT character_id FROM character_state WHERE project_id=? AND chapter_no=?", (pid, no))
     touched_chars = {int(r["character_id"]) for r in st_rows}
