@@ -71,8 +71,15 @@ def prior_matches(row, versions):
     return row.get("prior_versions") == versions
 
 
-def history(db, pid, no):
-    """Only version-matching prior snapshots; missing data is not evidence of ignorance."""
+QUARANTINE_ACTION = "story_event_quarantine_v1"
+
+
+def quarantined(db, pid):
+    """Editorial tombstones are scoped to a project, event ID and semantic version."""
+    return {(r["event_id"], r["version"]) for r in _records(db, pid, QUARANTINE_ACTION)}
+
+
+def _snapshots(db, pid, no):
     current = {int(r["no"]): text_digest(r["text"]) for r in db.q(
         "SELECT no,text FROM chapter WHERE project_id=? AND no<? AND trim(text)<>''", (pid, no))}
     selected = {}
@@ -80,30 +87,128 @@ def history(db, pid, no):
         ch = row["chapter"]
         if ch not in selected and current.get(ch) == row["text_hash"]:
             selected[ch] = row
-    events, beliefs = {}, {}
+    return current, selected
+
+
+def projection(db, pid, no, *, extra_quarantine=()):
+    """Version-valid projection plus per-chapter repair diagnostics; no writes."""
+    current, selected = _snapshots(db, pid, no)
+    blocked = quarantined(db, pid) | set(extra_quarantine)
+    first_blocked = min((int(eid.split(":")[0]) for eid, _ in blocked), default=no)
+    events, beliefs, issues = {}, {}, {}
     prefix = digest("story-prefix-v1")
     for ch, body_hash in sorted(current.items()):
         row = selected.get(ch)
         before = prefix
         prefix = _prefix_step(prefix, ch, body_hash)
         if row is None:
+            issues[ch] = ["missing_snapshot"]
             continue
         if "prior_digest" in row:
-            if row["prior_digest"] != before:
-                continue
-        elif "prior_versions" in row and row["prior_versions"] != {str(k): v for k, v in current.items() if k < ch}:
+            matches = row["prior_digest"] == before
+        else:
+            matches = row.get("prior_versions") == {str(k): v for k, v in current.items() if k < ch}
+        if not matches:
+            issues[ch] = ["stale_prefix"]
             continue
-        # Dropping a changed source also drops its dependent edges, not just its text.
         deps = row.get("dependencies", {})
+        local = set()
+        problems = []
+
         def valid(ref):
-            return ref in events and (ref not in deps or deps[ref] == _event_version(events[ref]))
+            if ref not in events:
+                return False
+            if ref in local:
+                return True
+            if ref in deps:
+                return deps[ref] == _event_version(events[ref])
+            # Old unbound external references cannot prove which version they used.
+            # After a quarantine, conservatively require binding for these records.
+            return ch < first_blocked
+
         for event in row["events"]:
-            if all(valid(c) for c in event["causes"]):
-                events[event["id"]] = event
-        for belief in row["beliefs"]:
+            eid = event["id"]
+            if (eid, _event_version(event)) in blocked:
+                problems.append("quarantined:" + eid)
+            elif not all(valid(c) for c in event["causes"]):
+                problems.append("dependency:" + eid)
+            else:
+                events[eid] = event
+                local.add(eid)
+        for idx, belief in enumerate(row["beliefs"], 1):
+            key = (belief["character"], belief["topic"])
             if valid(belief["event_id"]):
-                beliefs[(belief["character"], belief["topic"])] = belief
-    return {"events": list(events.values()), "beliefs": list(beliefs.values())}
+                beliefs[key] = belief
+            else:
+                # Do not silently resurrect an older belief when its update is suspect.
+                beliefs.pop(key, None)
+                problems.append(f"belief_dependency:{ch}:{idx}")
+        # Include declared dependencies even if a legacy/malformed row did not use them.
+        if any(not valid(ref) for ref in deps):
+            problems.append("stale_dependencies")
+        if problems:
+            issues[ch] = problems
+    return {"events": list(events.values()), "beliefs": list(beliefs.values())}, issues
+
+
+def history(db, pid, no):
+    """Only version-matching and non-quarantined prior snapshots."""
+    return projection(db, pid, no)[0]
+
+
+def _exposure_risks(db, pid, end, state, issues, first):
+    """Exposure is not proof of causal use; surface it separately for review."""
+    _, selected = _snapshots(db, pid, end)
+    versions = {e["id"]: _event_version(e) for e in state["events"]}
+    review, unknown = [], []
+    for ch, row in sorted(selected.items()):
+        if ch <= first or ch in issues:
+            continue
+        if "context_events" not in row:
+            unknown.append(ch)
+        elif any(versions.get(eid) != version for eid, version in row["context_events"].items()):
+            review.append(ch)
+    return {"review_only_chapters": review, "legacy_untracked_chapters": unknown}
+
+
+def repair_status(db, pid):
+    end = db.val("SELECT COALESCE(MAX(no),0) FROM chapter WHERE project_id=?", (pid,)) + 1
+    state, issues = projection(db, pid, end)
+    blocked = quarantined(db, pid)
+    first = min((int(eid.split(":")[0]) for eid, _ in blocked), default=end)
+    return {"quarantines": list(_records(db, pid, QUARANTINE_ACTION)), "issues": issues,
+            **_exposure_risks(db, pid, end, state, issues, first)}
+
+
+def preview_quarantine(db, pid, event_id):
+    end = db.val("SELECT COALESCE(MAX(no),0) FROM chapter WHERE project_id=?", (pid,)) + 1
+    before, old_issues = projection(db, pid, end)
+    event = next((e for e in before["events"] if e["id"] == event_id), None)
+    if event is None:
+        raise StoryError("事件不在当前有效记忆中，不能隔离未知或过期版本")
+    version = _event_version(event)
+    after, issues = projection(db, pid, end, extra_quarantine=[(event_id, version)])
+    surviving = {e["id"] for e in after["events"]}
+    affected = {ch: [p for p in problems if p not in old_issues.get(ch, [])]
+                for ch, problems in issues.items()}
+    return {"event_id": event_id, "version": version, "source_event": event,
+            "blocked_events": [e["id"] for e in before["events"] if e["id"] not in surviving],
+            "affected_chapters": [ch for ch, problems in affected.items() if problems],
+            "new_issues": {ch: problems for ch, problems in affected.items() if problems},
+            **_exposure_risks(db, pid, end, after, issues, int(event_id.split(":")[0]))}
+
+
+def quarantine_event(db, pid, event_id, version, reason):
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+        raise StoryError("隔离需要明确原因（最多1000字符）")
+    with db.transaction():
+        if (event_id, version) in quarantined(db, pid):
+            return {"status": "already_quarantined", "event_id": event_id, "version": version}
+        result = preview_quarantine(db, pid, event_id)
+        if result["version"] != version:
+            raise StoryError("事件版本已变化，请重新预览")
+        _log(db, pid, QUARANTINE_ACTION, {"event_id": event_id, "version": version, "reason": reason.strip()})
+        return {"status": "quarantined", **result}
 
 
 def context(db, pid, no, outline, budget=3000):
@@ -188,18 +293,26 @@ def capture(db, pid, no, body, prior, llm, *, require_current=False):
             raise StoryError("人物认知重复、状态或事件引用无效")
         keys.add(key)
     referenced = {c for e in events for c in e["causes"]} | {b["event_id"] for b in beliefs}
-    dependencies = {e["id"]: _event_version(e) for e in prior["events"] if e["id"] in referenced}
+    context_events = {e["id"]: _event_version(e) for e in prior["events"]}
+    dependencies = {eid: version for eid, version in context_events.items() if eid in referenced}
     with db.transaction():
         if _prior_versions(db, pid, no) != prior_versions:
             raise StoryError("抽取期间前文版本发生变化")
-        if dependencies:
-            current_events = {e["id"]: _event_version(e) for e in history(db, pid, no)["events"]}
-            if any(current_events.get(k) != v for k, v in dependencies.items()):
-                raise StoryError("抽取期间引用的历史事件发生变化")
+        blocked = quarantined(db, pid)
+        if any((event["id"], _event_version(event)) in blocked for event in events):
+            raise StoryError("抽取重现已隔离的错误事件版本")
+        if context_events or prior["beliefs"]:
+            current = history(db, pid, no)
+            current_events = {e["id"]: _event_version(e) for e in current["events"]}
+            if any(current_events.get(k) != v for k, v in context_events.items()):
+                raise StoryError("抽取期间提供的历史事件发生变化")
+            current_beliefs = {(b["character"], b["topic"]): _event_version(b) for b in current["beliefs"]}
+            if any(current_beliefs.get((b["character"], b["topic"])) != _event_version(b) for b in prior["beliefs"]):
+                raise StoryError("抽取期间提供的人物认知发生变化")
         if require_current and text_digest(db.val("SELECT text FROM chapter WHERE project_id=? AND no=?", (pid, no), "")) != digest:
             raise StoryError("历史正文在抽取期间发生变化")
         _log(db, pid, "story_state_v2", {"chapter": no, "text_hash": digest, "events": events, "beliefs": beliefs,
-             "prior_digest": _prefix_digest(prior_versions), "dependencies": dependencies})
+             "prior_digest": _prefix_digest(prior_versions), "dependencies": dependencies, "context_events": context_events})
 
 
 def arc_every(cfg):
