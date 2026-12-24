@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 
 from . import prompts
 from .textutil import clean, word_count
@@ -28,7 +29,8 @@ def pitches(llm, context):
     for row in rows:
         _strings(row, PITCH_FIELDS)
     for key in ("id", "development", "mechanism"):
-        if len({r[key].strip() for r in rows}) != len(rows):
+        values = ["".join(c for c in unicodedata.normalize("NFKC", r[key]).casefold() if c.isalnum()) for r in rows]
+        if not all(values) or len(set(values)) != len(rows):
             raise ValueError("创意候选编号或核心解法重复")
     return [{k: row[k] for k in PITCH_FIELDS} for row in rows]
 
