@@ -25,6 +25,36 @@ READER_QUESTIONS = {
 }
 
 
+def story_quality_mode(cfg):
+    mode = cfg.get("writing", {}).get("story_quality_v2", "off")
+    if mode not in ("off", "diagnostic", "gate"):
+        raise ValueError("story_quality_v2 必须为 off/diagnostic/gate")
+    return mode
+
+
+STORY_QUALITY_PROMPT = """
+另给 story_quality 对象：{verdict,reason,evidence,fix,keep,next_question}。
+独立于逻辑、文风及分数判断故事的阅读价值：根据题材和实际正文，关注主角是否产生值得追读的行为、事件本身是否有趣、读者期待是否兑现或有效积累。不要因缺少战斗、反转、钩子或道德成长而扣分；安静日常、已知结局也可好看。不得以作者计划代替实际体验。
+verdict 只能是 ready（无明确需阻断的故事缺陷）、scene（情节本身可保留，但关键场景的实际呈现明显不足）、replan（事件选择或结果本身缺乏阅读价值，换措辞不能修好）、uncertain（证据不足，无法判断）。reason 给出具体阅读体验和判断层级的理由；evidence 是本章4至500字符的逐字片段，只有 uncertain 可为空；fix 指出可操作的改法，ready 可留空；keep 写值得保留之处或无；next_question 写真实想继续了解的内容或无。
+不得用高追读分抵消已发现的结构问题；也不得为了拒稿而虚构问题。故事诊断是模拟读者判断，不是真实留存数据。
+"""
+
+
+def validate_story_quality(data, body):
+    row = data.get("story_quality")
+    if not isinstance(row, dict) or row.get("verdict") not in ("ready", "scene", "replan", "uncertain"):
+        raise ValueError("故事质量报告缺少有效结论")
+    verdict = row["verdict"]
+    for key in ("reason", "keep", "next_question", "fix"):
+        value = row.get(key)
+        if not isinstance(value, str) or len(value) > 600 or (not value.strip() and not (key == "fix" and verdict == "ready")):
+            raise ValueError("故事质量报告字段无效：" + key)
+    evidence = row.get("evidence")
+    if not isinstance(evidence, str) or not ((verdict == "uncertain" and evidence == "") or (4 <= len(evidence.strip()) <= 500 and evidence in body)):
+        raise ValueError("故事质量诊断缺少当前正文逐字证据")
+    return {k: row[k] for k in ("verdict", "reason", "evidence", "fix", "keep", "next_question")}
+
+
 def get_text(chapter, file=""):
     body = Path(file).read_text(encoding="utf-8-sig") if file else chapter["text"] if chapter else ""
     if not body.strip():
@@ -98,6 +128,8 @@ def build_prompt(db, pid, project, cfg, no, body, mode: str = "editor", *, draft
 - 用前情逐项核对发难、翻盘和事后得失。若读者能提前猜完这三步，列明最相似的前章与本章可以改变后果的地方。
 - 根据本书故事前提评估本章是否给出了新的实际收益、损失、选择或关系变化，而不是只推进查证过程；不要要求每章强行打脸、反转或升级。区分新的悬念与上一章承诺迟迟不兑现。
 不要输出 markdown 代码块或 JSON 以外的文字。"""
+        if story_quality_mode(cfg) != "off":
+            system += STORY_QUALITY_PROMPT
         parts = [
             f"本书《{project['title']}》（{project.get('genre', '')}）第 {no} 章（正文版本 hash={body_hash}）。",
             f"故事前提：{project.get('premise', '')}",

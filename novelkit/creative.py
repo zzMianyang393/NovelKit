@@ -78,6 +78,13 @@ def _audit(llm, db, pid, project, cfg, no, body, mode):
     if not isinstance(data, dict) or data.get("chapter_no") != no or data.get("text_hash") != text_digest(body):
         raise CreativeError(f"{mode}审稿未绑定当前章节与正文版本")
     data = review.validate(data, body, mode=mode, chapter_no=no)
+    if mode == "reader" and review.story_quality_mode(cfg) != "off":
+        try:
+            data["story_quality"] = review.validate_story_quality(data, body)
+        except ValueError as e:
+            if review.story_quality_mode(cfg) == "gate":
+                raise
+            data["story_quality"] = dict(verdict="unavailable", reason=str(e))
     data = review.check_items(db, pid, dict(project), no, body, data)
     for issue in data["issues"]:
         _require_text(issue, ("severity", "kind", "message", "fix", "evidence"))
@@ -122,7 +129,21 @@ def assess(llm, db, pid, project, cfg, no, title, ctx, body, prev_texts):
     for item in editor.get("continuity_issues", []):
         blockers.append(dict(severity="high", kind="连贯性", message=item["detail"], evidence=item.get("evidence", ""),
                              fix="根据已确认前文修正矛盾", source="editor"))
-    return dict(editor=editor, reader=reader, static=static, issues=issues, blockers=blockers)
+    result = dict(editor=editor, reader=reader, static=static, issues=issues, blockers=blockers)
+    mode = review.story_quality_mode(cfg)
+    if mode != "off":
+        story = reader["story_quality"]
+        literary = []
+        kinds = {"scene": "场景", "replan": "故事构思", "uncertain": "故事待核验"}
+        if story["verdict"] in kinds:
+            literary.append(dict(severity="high", kind=kinds[story["verdict"]], message=story["reason"],
+                                 evidence=story["evidence"], fix=story["fix"], source="story_quality",
+                                 keep=story["keep"], verdict=story["verdict"]))
+        result.update(story_quality=dict(mode=mode, diagnosis=story, findings=literary),
+                      existing_blockers=list(blockers))
+        if mode == "gate":
+            blockers.extend(literary)
+    return result
 
 
 def apply_edits(body, data):
@@ -286,11 +307,15 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
                 raise CreativeError("语义验收未通过，已保留候选稿及报告，正式正文未保存")
             blockers = report["blockers"]
             design = state["design"]
+            if any(i.get("source") == "story_quality" and i.get("verdict") == "uncertain" for i in blockers):
+                raise CreativeError("故事质量证据不足，保留候选稿待复核，不自动润色")
+            if any(i.get("source") == "story_quality" and i.get("verdict") == "replan" for i in blockers) and not workflow.enabled(cfg, llm, "creative_replan_v2"):
+                raise CreativeError("故事构思需重做，未启用剧情重构，不以润色替代")
             repeated = learning.repeat_diagnosis(state["repaired_blockers"], blockers) if workflow.enabled(cfg, llm, "failure_reflection_v2") else []
             reflection = "\n\n【重复失败：不要重复前次无效修法，重新检查原因】\n" + json.dumps(repeated, ensure_ascii=False) if repeated else ""
             if repeated:
                 record("repeat_diagnosis", attempt=attempt, repeated=repeated)
-            structural = {"剧情", "逻辑", "重复", "节奏", "连贯性", "追读意愿", "剧情停滞", "人物", "人物动机", "主线"}
+            structural = {"剧情", "逻辑", "重复", "节奏", "连贯性", "追读意愿", "剧情停滞", "人物", "人物动机", "主线", "故事构思"}
             if workflow.enabled(cfg, llm, "creative_replan_v2") and any(i["kind"] in structural or i.get("source") == "arc" for i in blockers):
                 feedback = json.dumps({"failed_design": design, "blockers": blockers, "repeated": repeated}, ensure_ascii=False)
                 replan_extra = extra + "\n\n【失败方案与证据：必须改变导致失败的情节选择】\n" + feedback
@@ -301,6 +326,13 @@ def compose(db, pid, project, cfg, llm, no, title, ctx, prev_texts, stream=True,
                     design = plan(llm, ctx, replan_extra)
                 if guidance(design) == guidance(state["design"]):
                     raise CreativeError("剧情重构没有产生新方案")
+                if any(i.get("kind") == "故事构思" for i in blockers):
+                    from .story_competition import normalized
+                    def event_signature(d):
+                        selected = next(c for c in d["candidates"] if c["id"] == d["selected_id"])
+                        return tuple(normalized(selected[k]) for k in ("development", "consequence"))
+                    if event_signature(design) == event_signature(state["design"]):
+                        raise CreativeError("故事构思重构没有改变所选事件或后果")
                 escalate = w.get("creative_effort") == "adaptive" and effort["mode"] == "standard"
                 body, sections = generate(design, "\n\n【必须解决的问题】\n" + feedback, escalate=escalate)
                 if escalate:
